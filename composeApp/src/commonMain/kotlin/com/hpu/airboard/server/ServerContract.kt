@@ -1,0 +1,192 @@
+package com.hpu.airboard.server
+
+import com.hpu.airboard.capture.EncodedJpeg
+import com.hpu.airboard.core.AppConfig
+import com.hpu.airboard.core.StrokeSnapshot
+import com.hpu.airboard.protocol.ServerStatus
+import com.hpu.airboard.protocol.SessionInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** 本地服务生命周期状态（首页状态卡片使用）。 */
+sealed interface ServerState {
+    data object Stopped : ServerState
+    data object Starting : ServerState
+    data object Running : ServerState
+    data object Stopping : ServerState
+    data class Error(val message: String) : ServerState
+}
+
+/** 启动参数；端口冲突时在 [portRange] 内依次尝试。 */
+data class ServerConfig(
+    val bindHost: String = AppConfig.BIND_HOST_ALL,
+    val preferredPort: Int = AppConfig.DEFAULT_PORT,
+    val portAttempts: Int = AppConfig.PORT_ATTEMPTS,
+    val allowAnnotationByDefault: Boolean = true,
+) {
+    init {
+        require(preferredPort in 1..65535) { "preferredPort 必须在 1..65535" }
+        require(portAttempts > 0) { "portAttempts 必须大于 0" }
+    }
+
+    /** [preferredPort, min(65535, preferredPort + portAttempts - 1)]。 */
+    val portRange: IntRange
+        get() = preferredPort..minOf(65535, preferredPort + portAttempts - 1)
+}
+
+/** start() 的结果。 */
+sealed interface ServerStartResult {
+    /** 启动成功；[SessionInfo] 包含实际端口、生成好的 6 位配对码与地址列表。 */
+    data class Started(val session: SessionInfo) : ServerStartResult
+    data class Failure(val reason: String) : ServerStartResult
+}
+
+/**
+ * 本地 HTTP/WS 服务契约。
+ *
+ * 当前仅提供接口与占位实现 [PlaceholderAirBoardServer]；后续 Ktor 实现（CIO engine）应实现本接口，
+ * 并在 UI 组合根中替换占位实现。HTTP 路由与 WS 消息语义见 protocol/PROTOCOL.md。
+ */
+interface AirBoardServer {
+    val state: StateFlow<ServerState>
+    val status: StateFlow<ServerStatus>
+
+    /** 最新帧单槽缓存；采集/编码管线写入，HTTP /frame.jpg 与 /status 读取。 */
+    val frameCache: LatestFrameCache
+
+    /** 当前标注状态流的只读视图（供发起端本地 Canvas 渲染浏览器标注）。 */
+    val strokes: StateFlow<StrokeSnapshot>
+
+    /** 标记屏幕共享是否进行中（由组合根在采集启动/停止时调用，仅影响 /status.sharing）。 */
+    fun setSharing(sharing: Boolean)
+
+    /** 启动本地服务（含端口避让、生成配对码与会话 ID）。 */
+    suspend fun start(config: ServerConfig = ServerConfig()): ServerStartResult
+
+    /** 停止本地服务并断开所有客户端；重复调用应安全。 */
+    suspend fun stop()
+
+    /** 查询当前状态（等价于 /status 的响应体）。 */
+    suspend fun currentStatus(): ServerStatus
+
+    /** 发起端切换“允许/禁止浏览器标注”；应按协议先强制结束进行中笔画再广播 permission_update。 */
+    suspend fun setAllowAnnotation(allowed: Boolean)
+}
+
+/** 编码后的完整帧（含由缓存分配的单调递增帧序号与采集时间）。 */
+data class EncodedFrame(
+    val bytes: ByteArray,
+    val width: Int,
+    val height: Int,
+    val seq: Long,
+    val capturedAtEpochMs: Long,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is EncodedFrame) return false
+        return width == other.width &&
+            height == other.height &&
+            seq == other.seq &&
+            capturedAtEpochMs == other.capturedAtEpochMs &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + width
+        result = 31 * result + height
+        result = 31 * result + seq.hashCode()
+        result = 31 * result + capturedAtEpochMs.hashCode()
+        return result
+    }
+}
+
+/**
+ * 最新帧单槽缓存（只保留最新帧，不积压旧帧）。
+ *
+ * - [update] 覆盖旧帧并自增帧序号；
+ * - [latest] 返回当前帧的不可变引用（ByteArray 由调用方视为只读）；
+ * - [clear] 清空当前帧但保持序号单调（不会回退到旧序号）。
+ */
+class LatestFrameCache {
+    private val mutex = Mutex()
+    private var seq: Long = 0L
+    private var current: EncodedFrame? = null
+
+    suspend fun update(jpeg: EncodedJpeg, capturedAtEpochMs: Long): EncodedFrame {
+        require(jpeg.bytes.isNotEmpty()) { "JPEG 数据不能为空" }
+        require(jpeg.width > 0 && jpeg.height > 0) { "JPEG 尺寸必须为正数" }
+        return mutex.withLock {
+            seq += 1
+            EncodedFrame(
+                bytes = jpeg.bytes,
+                width = jpeg.width,
+                height = jpeg.height,
+                seq = seq,
+                capturedAtEpochMs = capturedAtEpochMs,
+            ).also { current = it }
+        }
+    }
+
+    suspend fun latest(): EncodedFrame? = mutex.withLock { current }
+
+    /** 丢弃当前帧（例如采集暂停）；帧序号保持单调。 */
+    suspend fun clear() {
+        mutex.withLock { current = null }
+    }
+}
+
+/**
+ * 服务层占位实现：用于在 Ktor 路由尚未接入时固定组合根与 UI 的依赖形状。
+ *
+ * - [start] 仅把状态切换为 Error 并返回失败，不监听任何端口；
+ * - 不涉及网络、权限或配对码生成。
+ *
+ * 后续实现建议：`KtorAirBoardServer`（CIO engine，commonMain），处理 HTTP 路由、WS 握手、
+ * 会话注册表、StrokeStore 调用与广播、限流等。
+ */
+class PlaceholderAirBoardServer : AirBoardServer {
+    private val _state = MutableStateFlow<ServerState>(ServerState.Stopped)
+    override val state: StateFlow<ServerState> = _state.asStateFlow()
+
+    private val _status = MutableStateFlow(ServerStatus())
+    override val status: StateFlow<ServerStatus> = _status.asStateFlow()
+
+    override val frameCache: LatestFrameCache = LatestFrameCache()
+
+    private val emptySnapshot = StrokeSnapshot(strokes = emptyList(), revision = 0L)
+    private val _strokes = MutableStateFlow(emptySnapshot)
+    override val strokes: StateFlow<StrokeSnapshot> = _strokes.asStateFlow()
+
+    override fun setSharing(sharing: Boolean) {
+        _status.value = _status.value.copy(sharing = sharing)
+    }
+
+    override suspend fun start(config: ServerConfig): ServerStartResult {
+        _state.value = ServerState.Starting
+        val message = "Ktor 本地服务尚未接入（当前为占位实现）"
+        _state.value = ServerState.Error(message)
+        _status.value = _status.value.copy(
+            running = false,
+            sharing = false,
+            port = config.preferredPort,
+        )
+        return ServerStartResult.Failure(message)
+    }
+
+    override suspend fun stop() {
+        _state.value = ServerState.Stopped
+        _status.value = ServerStatus()
+        _strokes.value = emptySnapshot
+        frameCache.clear()
+    }
+
+    override suspend fun currentStatus(): ServerStatus = _status.value
+
+    override suspend fun setAllowAnnotation(allowed: Boolean) {
+        _status.value = _status.value.copy(allowAnnotation = allowed)
+    }
+}

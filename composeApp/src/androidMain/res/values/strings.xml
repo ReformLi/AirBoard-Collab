@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">同屏批注</string>
+    <string name="notification_channel_name">屏幕共享</string>
+    <string name="notification_channel_desc">屏幕共享进行中的常驻通知</string>
+    <string name="notification_title">AirBoard 正在共享屏幕</string>
+    <string name="notification_text">点击返回同屏批注 · 可在通知中停止共享</string>
+    <string name="notification_action_stop">停止</string>
+</resources>

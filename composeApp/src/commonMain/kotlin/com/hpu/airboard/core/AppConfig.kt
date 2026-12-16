@@ -1,0 +1,76 @@
+package com.hpu.airboard.core
+
+/**
+ * AirBoard 全局配置常量（commonMain）。
+ *
+ * 这里只放跨平台共享的协议/业务参数；平台相关的采集参数与打包配置放在各 target 中。
+ */
+object AppConfig {
+    // ===== 品牌与版本 =====
+    const val APP_NAME: String = "AirBoard"
+    const val APP_NAME_ZH: String = "同屏批注"
+    const val APP_SLOGAN: String = "免安装的局域网同屏与实时批注工具"
+    const val APP_VERSION: String = "0.1.0"
+    const val PROTOCOL_VERSION: Int = 1
+
+    // ===== 本地服务 =====
+    const val DEFAULT_PORT: Int = 8080
+
+    /** 端口冲突时依次尝试 [DEFAULT_PORT, DEFAULT_PORT + PORT_ATTEMPTS)，即 8080..8099。 */
+    const val PORT_ATTEMPTS: Int = 20
+    const val BIND_HOST_ALL: String = "0.0.0.0"
+
+    // ===== 配对码 =====
+    const val PAIRING_CODE_LENGTH: Int = 6
+    const val PAIRING_MAX_ATTEMPTS: Int = 10
+    const val PAIRING_WINDOW_MS: Long = 60_000L
+
+    // ===== 画面采集与编码 =====
+    /** 最长边上限（像素），横竖屏均按最长边等比缩放。 */
+    const val MAX_FRAME_LONG_EDGE: Int = 960
+    /** JPEG 质量，README 约定 60–70。 */
+    const val JPEG_QUALITY: Int = 65
+    /** 浏览器轮询 /frame.jpg 的基准间隔（毫秒）。 */
+    const val FRAME_POLL_INTERVAL_MS: Long = 200L
+
+    // ===== WebSocket / 协议限制 =====
+    /** 单条文本消息 UTF-8 字节上限：64 KiB。 */
+    const val MAX_MESSAGE_BYTES: Int = 64 * 1024
+    /** 握手完成后必须在此时间内发送 hello。 */
+    const val WS_HELLO_TIMEOUT_MS: Long = 5_000L
+    const val MIN_STROKE_ID_LENGTH: Int = 8
+    const val MAX_STROKE_ID_LENGTH: Int = 64
+    const val MIN_CLIENT_ID_LENGTH: Int = 8
+    const val MAX_CLIENT_ID_LENGTH: Int = 64
+    const val MAX_CLIENT_NAME_LENGTH: Int = 32
+
+    // ===== 标注状态机 =====
+    /** 单会话最多保留的笔画数；达到上限后拒绝新笔画（不淘汰旧笔画）。 */
+    const val MAX_STROKES: Int = 2_000
+    /** 单条自由笔画最多保留的采样点数；超出部分丢弃。 */
+    const val MAX_POINTS_PER_STROKE: Int = 4_096
+    /** lineWidth 允许档位。 */
+    val ALLOWED_LINE_WIDTHS: List<Int> = listOf(2, 4, 8)
+    /** lineWidth 的参考长边（渲染时按显示区域最长边等比缩放）。 */
+    const val WIDTH_REFERENCE_LONG_EDGE: Int = 960
+    /** 橡皮擦有效直径相对 lineWidth 的倍数。 */
+    const val ERASER_WIDTH_MULTIPLIER: Int = 2
+
+    // ===== WebSocket 自定义关闭码 =====
+    const val WS_CLOSE_AUTH_FAILED: Int = 4001
+    const val WS_CLOSE_HELLO_TIMEOUT: Int = 4002
+    const val WS_CLOSE_SUPERSEDED: Int = 4003
+    const val WS_CLOSE_MESSAGE_TOO_LARGE: Int = 4004
+    const val WS_CLOSE_RATE_LIMITED: Int = 4005
+    const val WS_CLOSE_POLICY_VIOLATION: Int = 1008
+    const val WS_CLOSE_INTERNAL_ERROR: Int = 1011
+    const val WS_CLOSE_GOING_AWAY: Int = 1001
+
+    // ===== HTTP 内容类型 =====
+    const val CONTENT_TYPE_HTML: String = "text/html; charset=utf-8"
+    const val CONTENT_TYPE_JPEG: String = "image/jpeg"
+    const val CONTENT_TYPE_JSON: String = "application/json; charset=utf-8"
+
+    /** 校验 lineWidth 是否为协议允许的 2 / 4 / 8。 */
+    fun isValidLineWidth(value: Int): Boolean = value == 2 || value == 4 || value == 8
+}

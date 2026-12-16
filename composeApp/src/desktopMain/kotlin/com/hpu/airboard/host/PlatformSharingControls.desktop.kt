@@ -1,0 +1,330 @@
+package com.hpu.airboard.host
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hpu.airboard.AirBoardColors
+import com.hpu.airboard.DesktopGuidance
+import com.hpu.airboard.DesktopOs
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.round
+
+// ---------------------------------------------------------------------------
+// 纯函数 / 状态机（desktopTest 直接覆盖，不依赖 Compose 运行时）
+// ---------------------------------------------------------------------------
+
+/** 把屏幕缩放比格式化为 `1x` / `1.5x` / `2x`（最多保留 2 位小数并去掉多余的 0）。 */
+internal fun formatScreenScale(scale: Double): String {
+    val rounded = round(scale * 100.0) / 100.0
+    val text = if (rounded == rounded.toLong().toDouble()) {
+        rounded.toLong().toString()
+    } else {
+        rounded.toString().trimEnd('0').trimEnd('.')
+    }
+    return "${text}x"
+}
+
+/**
+ * 屏幕下拉选项文案：`屏幕 N（主屏 / 1920×1080 @2x）`；非主屏省略 `主屏 / `。
+ * 宽高使用 `DesktopScreenInfo.bounds` 的逻辑尺寸，缩放比来自屏幕 `defaultTransform`。
+ */
+internal fun formatScreenOption(index: Int, screen: DesktopScreenInfo): String {
+    val role = if (screen.isPrimary) "主屏 / " else ""
+    return "屏幕 ${index + 1}（$role${screen.bounds.width}×${screen.bounds.height} @${formatScreenScale(screen.scaleX)}）"
+}
+
+/** 屏幕选择下拉是否可交互：共享中、启动/停止中或无屏幕时禁用。 */
+internal fun screenSelectorEnabled(isSharing: Boolean, enabled: Boolean, screenCount: Int): Boolean =
+    enabled && !isSharing && screenCount > 0
+
+/** 屏幕选择下拉下方的提示：共享中显示“共享中不能切换屏幕，请先停止共享”，其余为 null。 */
+internal fun screenSelectorHint(isSharing: Boolean): String? =
+    if (isSharing) DesktopGuidance.SWITCH_SCREEN_WHILE_SHARING else null
+
+/** 进程内一次性提示记忆（不持久化；仅 Windows 防火墙提示使用）。 */
+internal object DesktopHintMemory {
+    private val firewallShown = AtomicBoolean(false)
+
+    /** 首次调用返回 true，之后返回 false（进程内只显示一次）。 */
+    fun tryConsumeFirewallHint(): Boolean = firewallShown.compareAndSet(false, true)
+}
+
+/**
+ * Windows 防火墙提示的一次性状态机：
+ * 仅 Windows 且进程内首次“共享成功”时展示一次，用户点击“知道了”后关闭，再次共享不再展示。
+ */
+internal class FirewallHintState(
+    private val os: DesktopOs,
+    private val consumeOnce: () -> Boolean,
+) {
+    var visible: Boolean = false
+        private set
+
+    /** 收到共享成功状态时调用；返回本次是否首次触发显示。 */
+    fun onSharingStarted(): Boolean {
+        if (os != DesktopOs.WINDOWS || visible) return false
+        if (!consumeOnce()) return false
+        visible = true
+        return true
+    }
+
+    fun dismiss() {
+        visible = false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compose UI（仅 desktopMain；commonMain 只通过 expect 调用）
+// ---------------------------------------------------------------------------
+
+@Composable
+actual fun PlatformScreenSelector(isSharing: Boolean, enabled: Boolean) {
+    val host = rememberSharingHost() as? DesktopSharingHost ?: return
+    val screens = remember { host.listScreens() }
+    if (screens.isEmpty()) return
+
+    var selectedId by remember {
+        mutableStateOf(
+            host.selectedScreen?.id
+                ?: screens.firstOrNull { it.isPrimary }?.id
+                ?: screens.first().id,
+        )
+    }
+    var expanded by remember { mutableStateOf(false) }
+    var failureNotice by remember { mutableStateOf<String?>(null) }
+    val interactive = screenSelectorEnabled(isSharing, enabled, screens.size)
+    val selectedIndex = screens.indexOfFirst { it.id == selectedId }.let { if (it >= 0) it else 0 }
+    val selectedScreen = screens[selectedIndex]
+    val selectorShape = RoundedCornerShape(12.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+    ) {
+        Text(
+            text = "共享屏幕",
+            color = AirBoardColors.TextMuted,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(selectorShape)
+                    .background(AirBoardColors.SurfaceRaised)
+                    .border(
+                        width = 1.dp,
+                        color = if (interactive) AirBoardColors.BorderStrong else AirBoardColors.Border,
+                        shape = selectorShape,
+                    )
+                    .clickable(enabled = interactive) { expanded = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatScreenOption(selectedIndex, selectedScreen),
+                    modifier = Modifier.weight(1f),
+                    color = if (interactive) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (expanded && interactive) "▴" else "▾",
+                    color = AirBoardColors.TextMuted,
+                    fontSize = 12.sp,
+                )
+            }
+
+            DropdownMenu(
+                expanded = expanded && interactive,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(12.dp),
+                containerColor = AirBoardColors.SurfaceRaised,
+            ) {
+                screens.forEachIndexed { index, screen ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = formatScreenOption(index, screen),
+                                color = if (screen.id == selectedId) {
+                                    AirBoardColors.Accent
+                                } else {
+                                    AirBoardColors.TextPrimary
+                                },
+                                fontSize = 14.sp,
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            when (val result = host.chooseScreen(screen.id)) {
+                                is ScreenChoiceResult.Success -> {
+                                    selectedId = result.screen.id
+                                    failureNotice = null
+                                }
+                                is ScreenChoiceResult.Failure -> {
+                                    failureNotice = result.reason
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        val hint = screenSelectorHint(isSharing)
+        if (hint != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = hint,
+                color = AirBoardColors.Warning,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
+
+        val notice = failureNotice
+        if (notice != null) {
+            Spacer(Modifier.height(8.dp))
+            NoticeRow(text = notice, onDismiss = { failureNotice = null })
+        }
+    }
+}
+
+@Composable
+actual fun PlatformSharingHints(isSharing: Boolean) {
+    val os = remember { DesktopOs.current }
+    val firewallGate = remember {
+        FirewallHintState(os) { DesktopHintMemory.tryConsumeFirewallHint() }
+    }
+    var showFirewallHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSharing, os) {
+        if (isSharing && os == DesktopOs.WINDOWS) {
+            if (firewallGate.onSharingStarted()) showFirewallHint = true
+        }
+    }
+
+    if (os == DesktopOs.MACOS && !isSharing) {
+        HintCard(
+            text = DesktopGuidance.MACOS_SCREEN_RECORDING_HINT,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+    }
+
+    if (showFirewallHint && firewallGate.visible) {
+        HintCard(
+            text = DesktopGuidance.WINDOWS_FIREWALL_HINT,
+            actionLabel = "知道了",
+            onAction = {
+                firewallGate.dismiss()
+                showFirewallHint = false
+            },
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun HintCard(
+    text: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AirBoardColors.SurfaceRaised)
+            .border(1.dp, AirBoardColors.Border, shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            color = AirBoardColors.TextMuted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = actionLabel,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = AirBoardColors.Accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoticeRow(text: String, onDismiss: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(AirBoardColors.Warning.copy(alpha = 0.12f))
+            .border(1.dp, AirBoardColors.Warning.copy(alpha = 0.35f), shape)
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            color = AirBoardColors.TextPrimary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "关闭",
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            color = AirBoardColors.Accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}

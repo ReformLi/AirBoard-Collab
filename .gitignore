@@ -1,0 +1,87 @@
+# ===== Gradle =====
+.gradle/
+build/
+**/build/
+.kotlin/
+!gradle/wrapper/gradle-wrapper.jar
+
+# ===== 本机配置与签名（禁止提交） =====
+local.properties
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+*.p12
+*.pfx
+*.pem
+
+# ===== IDE =====
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.fleet/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# ===== 系统 / 编辑器 =====
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# ===== Node（回归脚本） =====
+node_modules/
+protocol/.npm/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+# 仅放行协议回归脚本的 lock 文件，保证 ws 依赖版本可复现
+!protocol/package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# ===== 构建产物、日志与本地验证输出 =====
+out/
+dist/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
+*.hprof
+hs_err_pid*
+replay_pid*
+_build*.txt
+
+# ===== 打包分发产物（Phase 2 批次 4 / jpackage / nativeDistributions） =====
+*.zip
+*.tar.gz
+*.dmg
+*.exe
+*.msi
+*.deb
+*.rpm
+*.AppImage
+**/release/
+
+# ===== 环境变量（防未来引入） =====
+.env
+.env.*
+
+# ===== 验收截图（docs 下贴图） =====
+docs/screenshots/
+
+# ===== 其他编辑器备份 =====
+*.bak
+
+# ===== WorkBuddy 本地记忆（不在仓库内） =====
+.workbuddy/

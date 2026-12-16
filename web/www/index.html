@@ -1,0 +1,2406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E1014">
+  <meta name="description" content="AirBoard 同屏批注 - 免安装的局域网同屏与实时批注工具">
+  <title>AirBoard 同屏批注</title>
+  <style>
+    /* =====================================================================
+       设计令牌（与 docs/UI_DESIGN.md 一致）
+       ===================================================================== */
+    :root {
+      --bg: #0E1014;
+      --surface: #171A21;
+      --surface-raised: #1F232C;
+      --border: #2A2F3A;
+      --border-strong: #3A4150;
+      --text: #F5F7FA;
+      --muted: #9AA3B2;
+      --accent: #FF6B35;
+      --accent-hover: #FF7D4D;
+      --accent-pressed: #E85A24;
+      --accent-soft: rgba(255, 107, 53, 0.14);
+      --on-accent: #1A0F0A;
+      --success: #34C77B;
+      --warning: #F5B942;
+      --danger: #F2555A;
+      --info: #5CA8FF;
+      --overlay: rgba(8, 10, 14, 0.82);
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-pill: 999px;
+      --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+      --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.40);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-text-size-adjust: 100%;
+      overflow: hidden;
+    }
+
+    button, input { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* =====================================================================
+       应用骨架与顶栏
+       ===================================================================== */
+    .app {
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background:
+        radial-gradient(1100px 480px at 50% -12%, rgba(255, 107, 53, 0.06), transparent 62%),
+        var(--bg);
+    }
+
+    .topbar {
+      flex: none;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 20px;
+      background: rgba(23, 26, 33, 0.94);
+      border-bottom: 1px solid var(--border);
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--on-accent);
+    }
+
+    .brand-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .topbar-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .chip-accent { color: var(--accent); background: var(--accent-soft); }
+    .chip-warning { color: var(--warning); background: rgba(245, 185, 66, 0.12); }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid transparent;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      flex: none;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .status-neutral {
+      color: var(--muted);
+      background: rgba(154, 163, 178, 0.10);
+      border-color: rgba(154, 163, 178, 0.28);
+    }
+    .status-info {
+      color: var(--info);
+      background: rgba(92, 168, 255, 0.12);
+      border-color: rgba(92, 168, 255, 0.35);
+    }
+    .status-success {
+      color: var(--success);
+      background: rgba(52, 199, 123, 0.12);
+      border-color: rgba(52, 199, 123, 0.35);
+    }
+    .status-warning {
+      color: var(--warning);
+      background: rgba(245, 185, 66, 0.12);
+      border-color: rgba(245, 185, 66, 0.35);
+    }
+    .status-danger {
+      color: var(--danger);
+      background: rgba(242, 85, 90, 0.12);
+      border-color: rgba(242, 85, 90, 0.35);
+    }
+    .status-info .status-dot,
+    .status-warning .status-dot {
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    /* =====================================================================
+       舞台：画面 <img> + 透明画板 <canvas>
+       ===================================================================== */
+    .stage-area {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 20px 96px;
+      overflow: hidden;
+    }
+
+    .stage {
+      position: relative;
+      flex: none;
+      width: min(100%, 960px);
+      aspect-ratio: 16 / 9;
+      max-height: 100%;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: #08090C;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .frame-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+      background: #08090C;
+      opacity: 0;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+      transition: opacity 0.12s linear;
+    }
+    .frame-img.ready { opacity: 1; }
+
+    .board {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 2;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: default;
+    }
+    .board.drawable { cursor: crosshair; }
+    .board.drawable[data-tool="eraser"] { cursor: cell; }
+
+    .stage-notice {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 20px;
+      text-align: center;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 21px;
+      background: rgba(8, 10, 14, 0.62);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+      pointer-events: none;
+    }
+
+    .spinner {
+      width: 26px;
+      height: 26px;
+      flex: none;
+      border-radius: 50%;
+      border: 2px solid rgba(245, 247, 250, 0.18);
+      border-top-color: var(--accent);
+      animation: spin 0.9s linear infinite;
+    }
+    .spinner.spinner-urgent { border-top-color: var(--warning); }
+    .spinner[hidden] { display: none; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* =====================================================================
+       悬浮工具栏
+       ===================================================================== */
+    .toolbar {
+      position: absolute;
+      left: 50%;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      max-width: calc(100% - 24px);
+      padding: 6px;
+      overflow-x: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-float);
+    }
+    .toolbar::-webkit-scrollbar { display: none; }
+
+    .tool-group {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .tool-sep {
+      flex: none;
+      width: 1px;
+      height: 24px;
+      margin: 0 4px;
+      background: var(--border);
+    }
+
+    .tool-btn {
+      flex: none;
+      width: 44px;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+    }
+    .tool-btn:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+    .tool-btn:active:not(:disabled) { transform: scale(0.96); }
+    .tool-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(255, 107, 53, 0.55);
+    }
+    .tool-btn:disabled { opacity: 0.38; cursor: default; }
+    .tool-btn svg { display: block; pointer-events: none; }
+
+    .width-btn {
+      flex: none;
+      width: 46px;
+      height: 44px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+    }
+    .width-btn:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+    .width-btn:active:not(:disabled) { transform: scale(0.96); }
+    .width-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(255, 107, 53, 0.55);
+    }
+    .width-btn:disabled { opacity: 0.38; cursor: default; }
+    .width-btn .dot {
+      display: block;
+      width: var(--dot-size, 8px);
+      height: var(--dot-size, 8px);
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .width-btn .w-label {
+      font-size: 11px;
+      line-height: 1;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* =====================================================================
+       遮罩：配对面板 / 清空确认
+       ===================================================================== */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+      overflow-y: auto;
+      background: var(--overlay);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      animation: fade-in 0.18s ease-out;
+    }
+
+    .pair-panel {
+      width: min(100%, 420px);
+      margin: auto;
+      padding: 28px 26px 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-float);
+      color: var(--text);
+      animation: rise-in 0.2s ease-out;
+    }
+
+    .pair-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .pair-title {
+      margin: 18px 0 8px;
+      font-size: 24px;
+      line-height: 30px;
+      font-weight: 700;
+    }
+
+    .pair-desc {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 22px;
+    }
+
+    .field-label {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 18px;
+    }
+
+    .code-input {
+      display: block;
+      width: 100%;
+      height: 58px;
+      padding: 0 8px 0 18px; /* 让等宽字符 + 字距在视觉上居中 */
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface-raised);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 28px;
+      line-height: 34px;
+      font-weight: 700;
+      letter-spacing: 0.32em;
+      text-align: center;
+      caret-color: var(--accent);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .code-input::placeholder {
+      color: rgba(154, 163, 178, 0.35);
+      letter-spacing: 0.22em;
+    }
+    .code-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .code-input[aria-invalid="true"] { border-color: var(--danger); }
+    .code-input:disabled { opacity: 0.65; }
+
+    .field-error {
+      margin: 10px 0 0;
+      color: var(--danger);
+      font-size: 12px;
+      line-height: 18px;
+    }
+
+    .btn-primary,
+    .btn-secondary,
+    .btn-danger {
+      min-height: 48px;
+      padding: 0 18px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease, opacity 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: var(--on-accent); }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary:active:not(:disabled) { background: var(--accent-pressed); transform: scale(0.985); }
+    .btn-primary:disabled { background: #4A3A33; color: rgba(26, 15, 10, 0.55); cursor: default; }
+
+    .btn-secondary {
+      background: var(--surface-raised);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover:not(:disabled) { background: #262B36; border-color: var(--border-strong); }
+
+    .btn-danger {
+      background: rgba(242, 85, 90, 0.16);
+      color: var(--danger);
+      border-color: rgba(242, 85, 90, 0.40);
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(242, 85, 90, 0.24); }
+
+    .pair-submit {
+      width: 100%;
+      margin-top: 16px;
+    }
+
+    .pair-foot {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin: 18px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 18px;
+      text-align: center;
+    }
+    .pair-foot svg { flex: none; }
+
+    .overlay-confirm {
+      z-index: 60;
+      background: rgba(8, 10, 14, 0.72);
+    }
+    .confirm-panel {
+      width: min(100%, 380px);
+      margin: auto;
+      padding: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-float);
+    }
+    .confirm-panel h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      line-height: 24px;
+      font-weight: 700;
+    }
+    .confirm-panel p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 21px;
+    }
+    .confirm-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .confirm-actions button { min-width: 96px; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(96px, calc(env(safe-area-inset-bottom) + 88px));
+      z-index: 70;
+      max-width: min(92vw, 460px);
+      padding: 10px 16px;
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      background: var(--surface-raised);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 18px;
+      text-align: center;
+      box-shadow: var(--shadow-float);
+      opacity: 0;
+      transform: translate(-50%, 8px);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes rise-in {
+      from { opacity: 0; transform: translateY(8px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* =====================================================================
+       响应式
+       ===================================================================== */
+    @media (max-width: 860px) {
+      .hide-md { display: none !important; }
+    }
+
+    @media (max-width: 639px) {
+      .hide-sm { display: none !important; }
+      .topbar { height: 52px; padding: 0 14px; gap: 8px; }
+      .brand-sub { display: none; }
+      .topbar-right { gap: 6px; }
+      .stage-area {
+        padding: 8px 8px calc(70px + env(safe-area-inset-bottom));
+      }
+      .toolbar {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        transform: none;
+        max-width: 100%;
+        justify-content: flex-start;
+        padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+        border-left: 0;
+        border-right: 0;
+        border-bottom: 0;
+        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+      }
+      .pair-panel { padding: 24px 20px 20px; }
+      .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
+    }
+
+    @media (max-height: 480px) {
+      .topbar { height: 46px; }
+      .stage-area { padding-top: 8px; padding-bottom: 76px; }
+      .pair-panel { padding-top: 18px; padding-bottom: 16px; }
+      .pair-title { margin-top: 10px; }
+      .pair-desc { margin-bottom: 14px; }
+      .pair-foot { margin-top: 12px; }
+      .code-input { height: 50px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="16" height="11" rx="2"></rect>
+            <path d="M9 19h6"></path>
+            <path d="M9 11.2l2.1-2.1 3.8 3.8"></path>
+          </svg>
+        </span>
+        <span class="brand-name">AirBoard</span>
+        <span class="brand-sub">同屏批注</span>
+      </div>
+      <div class="topbar-right">
+        <span id="clientCount" class="meta hide-sm" hidden>在线 0</span>
+        <span id="frameInfo" class="meta hide-md" hidden></span>
+        <span id="permissionChip" class="chip chip-accent" hidden>可以标注</span>
+        <div id="statusPill" class="status status-neutral" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="statusText">未配对</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage-area" id="stageArea">
+      <div class="stage" id="stage" aria-label="共享画面与批注画布">
+        <img id="frameImage" class="frame-img" alt="发起端共享画面" draggable="false">
+        <canvas id="board" class="board" aria-label="批注画板" data-tool="pen"></canvas>
+        <div id="stageNotice" class="stage-notice" aria-live="polite" hidden>
+          <div id="stageSpinner" class="spinner" aria-hidden="true"></div>
+          <span id="stageNoticeText">等待发起端画面…</span>
+        </div>
+      </div>
+
+      <div class="toolbar" id="toolbar" role="toolbar" aria-label="批注工具">
+        <div class="tool-group" role="group" aria-label="绘制工具">
+          <button class="tool-btn" type="button" data-tool="pen" aria-label="画笔" title="画笔（P）" aria-pressed="true" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20l4.4-1 10.1-10.1a2.1 2.1 0 0 0-3-3L5.4 16 4 20z"></path>
+              <path d="M13.5 7.9l2.8 2.8"></path>
+            </svg>
+          </button>
+          <button class="tool-btn" type="button" data-tool="rect" aria-label="矩形" title="矩形（R）" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4.5" y="6.5" width="15" height="11" rx="1.5"></rect>
+            </svg>
+          </button>
+          <button class="tool-btn" type="button" data-tool="arrow" aria-label="箭头" title="箭头（A）" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 19L19 5"></path>
+              <path d="M11 5h8v8"></path>
+            </svg>
+          </button>
+          <button class="tool-btn" type="button" data-tool="eraser" aria-label="橡皮擦" title="橡皮擦（E）" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 19h11"></path>
+              <path d="M5.2 14.7l7.5-7.5a2 2 0 0 1 2.8 0l1.8 1.8a2 2 0 0 1 0 2.8L12.4 19H8l-2.8-2.8a1.1 1.1 0 0 1 0-1.5z"></path>
+              <path d="M9.4 10.4l4.8 4.8"></path>
+            </svg>
+          </button>
+        </div>
+
+        <span class="tool-sep" aria-hidden="true"></span>
+
+        <div class="tool-group" role="group" aria-label="画布操作">
+          <button class="tool-btn" type="button" id="undoBtn" aria-label="撤销" title="撤销（Ctrl/⌘ + Z）" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 14L4 9l5-5"></path>
+              <path d="M4 9h10a6 6 0 0 1 6 6v1"></path>
+            </svg>
+          </button>
+          <button class="tool-btn" type="button" id="clearBtn" aria-label="清空全部标注" title="清空全部标注" disabled>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h16"></path>
+              <path d="M9 7V4.5h6V7"></path>
+              <path d="M6.5 7l.8 12h9.4l.8-12"></path>
+              <path d="M10 11v5M14 11v5"></path>
+            </svg>
+          </button>
+        </div>
+
+        <span class="tool-sep" aria-hidden="true"></span>
+
+        <div class="tool-group" role="radiogroup" aria-label="线宽">
+          <button class="width-btn" type="button" role="radio" data-width="2" aria-checked="false" aria-label="细线，线宽 2" title="细线 2" disabled>
+            <span class="dot" style="--dot-size:4px"></span>
+            <span class="w-label">2</span>
+          </button>
+          <button class="width-btn active" type="button" role="radio" data-width="4" aria-checked="true" aria-label="中线，线宽 4" title="中线 4" disabled>
+            <span class="dot" style="--dot-size:8px"></span>
+            <span class="w-label">4</span>
+          </button>
+          <button class="width-btn" type="button" role="radio" data-width="8" aria-checked="false" aria-label="粗线，线宽 8" title="粗线 8" disabled>
+            <span class="dot" style="--dot-size:12px"></span>
+            <span class="w-label">8</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 配对遮罩（初始可见，认证成功后隐藏） -->
+  <div id="pairingOverlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="pairTitle">
+    <div class="pair-panel" id="pairPanel">
+      <div class="pair-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="16" height="11" rx="2"></rect>
+            <path d="M9 19h6"></path>
+            <path d="M9 11.2l2.1-2.1 3.8 3.8"></path>
+          </svg>
+        </span>
+        <span>AirBoard 同屏批注</span>
+      </div>
+      <h1 class="pair-title" id="pairTitle">输入配对码</h1>
+      <p class="pair-desc">请输入发起端屏幕上显示的 6 位配对码，开始观看画面并协作批注。</p>
+
+      <form id="pairForm" novalidate autocomplete="off">
+        <label class="field-label" for="codeInput">6 位配对码</label>
+        <input
+          id="codeInput"
+          class="code-input"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          maxlength="6"
+          autocomplete="one-time-code"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="••••••"
+          aria-describedby="pairError"
+          aria-invalid="false"
+        >
+        <p id="pairError" class="field-error" role="alert" hidden></p>
+        <button id="pairSubmit" class="btn-primary pair-submit" type="submit" disabled>进入协作</button>
+      </form>
+
+      <p class="pair-foot">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="9" rx="2"></rect>
+          <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+        </svg>
+        <span>画面与标注仅在局域网内传输，不经过公网服务器</span>
+      </p>
+    </div>
+  </div>
+
+  <!-- 清空确认 -->
+  <div id="confirmOverlay" class="overlay overlay-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmDesc" hidden>
+    <div class="confirm-panel">
+      <h2 id="confirmTitle">清空所有标注？</h2>
+      <p id="confirmDesc">此操作不可撤销，所有协作者画布上的标注都会被清除；屏幕画面不受影响。</p>
+      <div class="confirm-actions">
+        <button id="confirmCancel" class="btn-secondary" type="button">取消</button>
+        <button id="confirmClear" class="btn-danger" type="button">清空</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 服务端下发页面级帧令牌（GET / 时替换占位符）；直接以文件打开时为空，/frame.jpg 将不可用 -->
+  <script>
+    window.__AIRBOARD_BOOT__ = { frameToken: "__AIRBOARD_FRAME_TOKEN__" };
+  </script>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ===================================================================
+      // 常量（与 AppConfig / protocol/PROTOCOL.md 对齐）
+      // ===================================================================
+      const CONFIG = Object.freeze({
+        protocolVersion: 1,
+        pollIntervalMs: 200,
+        slowPollMs: 800,
+        helloTimeoutMs: 5000,
+        maxMessageBytes: 64 * 1024,
+        maxPointsPerStroke: 4096,
+        maxStrokes: 2000,
+        minPointDistance: 0.0015,
+        reconnectBaseMs: 1000,
+        reconnectMaxMs: 5000,
+        widthReferenceLongEdge: 960,
+        eraserWidthMultiplier: 2,
+      });
+
+      const TOOLS = Object.freeze(['pen', 'rect', 'arrow', 'eraser']);
+      const WIDTHS = Object.freeze([2, 4, 8]);
+      const ACCENT = '#FF6B35';
+      const ARROW_SPREAD = Math.PI / 6; // 箭头翼与主线夹角 30°
+      const MAX_DPR = 2; // 画板重绘上限，避免高 DPR 手机整屏重绘过重
+
+      const STORAGE_KEY_CODE = 'airboard.code';
+      const STORAGE_KEY_CLIENT = 'airboard.clientId';
+
+      // 页面级帧令牌：由服务端在返回 / 或 /index.html 时内联注入，/frame.jpg?token=... 校验使用
+      const FRAME_TOKEN = (() => {
+        const boot = window.__AIRBOARD_BOOT__;
+        return boot && typeof boot.frameToken === 'string' ? boot.frameToken : '';
+      })();
+
+      const FATAL_CLOSE_CODES = new Set([4001, 4002, 4003, 4004, 4005, 1008]);
+      const AUTH_WAIT_ERROR_CODES = new Set([
+        'INVALID_CODE', 'RATE_LIMITED', 'UNSUPPORTED_VERSION', 'NOT_AUTHENTICATED',
+        'HELLO_TIMEOUT', 'SUPERSEDED', 'MESSAGE_TOO_LARGE',
+      ]);
+      const FATAL_ERROR_CODES = AUTH_WAIT_ERROR_CODES;
+
+      const STATUS_META = {
+        unpaired: { text: '未配对', cls: 'status-neutral' },
+        connecting: { text: '连接中…', cls: 'status-info' },
+        connected: { text: '已连接', cls: 'status-success' },
+        reconnecting: { text: '重连中…', cls: 'status-warning' },
+        disconnected: { text: '已断开', cls: 'status-danger' },
+      };
+
+      const NONFATAL_ERROR_TEXT = {
+        ANNOTATION_DISABLED: '发起端已暂停浏览器标注',
+        STROKE_LIMIT_REACHED: '标注数量已达上限，请撤销或清空部分标注后继续',
+        STROKE_ID_CONFLICT: '笔画 ID 冲突，请重试',
+        STROKE_NOT_OWNED: '无法修改其他协作者的笔画',
+        INVALID_MESSAGE: '请求格式有误，已忽略',
+        RATE_LIMITED: '操作过于频繁，请稍后再试',
+        INTERNAL_ERROR: '发起端发生内部错误，请稍后重试',
+      };
+
+      // ===================================================================
+      // 运行状态
+      // ===================================================================
+      let uiStatus = 'unpaired';
+      let socket = null;
+      let socketEpoch = 0;
+      let reconnectTimer = null;
+      let reconnectAttempt = 0;
+      let pairingBusy = false;
+      let overlaySubmitLabel = '进入协作';
+      let sessionCode = '';
+      let authenticated = false;
+      let myClientId = '';
+      let clientName = '浏览器';
+      let sessionId = '';
+      let revision = 0;
+      let allowAnnotation = true;
+      let clients = [];
+      let strokes = [];
+      let strokesById = new Map();
+
+      let tool = 'pen';
+      let lineWidth = 4;
+
+      let frameAspect = 16 / 9;
+      let frameReady = false;
+      let frameInfo = null;
+      let frameNotice = '';
+      let pollToken = 0;
+      let framePollTimer = null;
+      let frameImageObjectUrl = null;
+      let pendingFrameObjectUrl = null;
+
+      let activePointerId = null;
+      let localStroke = null;
+      let lastSentPoint = null;
+      let strokeCounter = 0;
+      let undoPending = false;
+      let clearPending = false;
+
+      let rafId = 0;
+      let boardCtx = null;
+      let toastTimer = null;
+      let toolButtons = [];
+      let widthButtons = [];
+      let el = {};
+      const textEncoder = new TextEncoder();
+
+      // ===================================================================
+      // 工具函数
+      // ===================================================================
+      function clamp01(value) {
+        return value < 0 ? 0 : value > 1 ? 1 : value;
+      }
+
+      function finiteNumber(value) {
+        return typeof value === 'number' && Number.isFinite(value);
+      }
+
+      function utf8Length(text) {
+        return textEncoder.encode(text).length;
+      }
+
+      function storageGet(key) {
+        try {
+          return window.sessionStorage.getItem(key);
+        } catch (err) {
+          return null;
+        }
+      }
+
+      function storageSet(key, value) {
+        try {
+          window.sessionStorage.setItem(key, value);
+        } catch (err) {
+          /* 隐私模式或禁用存储时忽略 */
+        }
+      }
+
+      function isValidId(value) {
+        return typeof value === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(value);
+      }
+
+      function generateClientId() {
+        const bytes = new Uint8Array(4);
+        try {
+          crypto.getRandomValues(bytes);
+        } catch (err) {
+          for (let i = 0; i < bytes.length; i += 1) {
+            bytes[i] = Math.floor(Math.random() * 256);
+          }
+        }
+        return 'c-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+
+      function nextStrokeId() {
+        strokeCounter += 1;
+        const suffix = myClientId.replace(/[^A-Za-z0-9]/g, '').slice(-12) || 'client';
+        const rand = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0');
+        return 'c-' + suffix + '-' + strokeCounter.toString(36) + '-' + rand;
+      }
+
+      function getClientName() {
+        const raw = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '浏览器';
+        const cleaned = String(raw).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 32);
+        return cleaned || '浏览器';
+      }
+
+      function toPoint(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        if (!finiteNumber(raw.x) || !finiteNumber(raw.y)) return null;
+        return { x: clamp01(raw.x), y: clamp01(raw.y) };
+      }
+
+      function samePoint(a, b) {
+        return !!a && !!b && a.x === b.x && a.y === b.y;
+      }
+
+      // ===================================================================
+      // DOM 引用、初始化
+      // ===================================================================
+      function cacheDom() {
+        el = {
+          stageArea: document.getElementById('stageArea'),
+          stage: document.getElementById('stage'),
+          frameImage: document.getElementById('frameImage'),
+          board: document.getElementById('board'),
+          stageNotice: document.getElementById('stageNotice'),
+          stageSpinner: document.getElementById('stageSpinner'),
+          stageNoticeText: document.getElementById('stageNoticeText'),
+          toolbar: document.getElementById('toolbar'),
+          undoBtn: document.getElementById('undoBtn'),
+          clearBtn: document.getElementById('clearBtn'),
+          clientCount: document.getElementById('clientCount'),
+          frameInfo: document.getElementById('frameInfo'),
+          permissionChip: document.getElementById('permissionChip'),
+          statusPill: document.getElementById('statusPill'),
+          statusText: document.getElementById('statusText'),
+          pairingOverlay: document.getElementById('pairingOverlay'),
+          pairPanel: document.getElementById('pairPanel'),
+          pairForm: document.getElementById('pairForm'),
+          codeInput: document.getElementById('codeInput'),
+          pairError: document.getElementById('pairError'),
+          pairSubmit: document.getElementById('pairSubmit'),
+          confirmOverlay: document.getElementById('confirmOverlay'),
+          confirmCancel: document.getElementById('confirmCancel'),
+          confirmClear: document.getElementById('confirmClear'),
+          toast: document.getElementById('toast'),
+        };
+      }
+
+      function init() {
+        cacheDom();
+        boardCtx = el.board.getContext('2d');
+        toolButtons = Array.from(document.querySelectorAll('.tool-btn[data-tool]'));
+        widthButtons = Array.from(document.querySelectorAll('.width-btn[data-width]'));
+        clientName = getClientName();
+
+        const savedClient = storageGet(STORAGE_KEY_CLIENT);
+        myClientId = isValidId(savedClient) ? savedClient : generateClientId();
+        storageSet(STORAGE_KEY_CLIENT, myClientId);
+
+        const savedCode = storageGet(STORAGE_KEY_CODE);
+        if (savedCode && /^\d{6}$/.test(savedCode)) {
+          el.codeInput.value = savedCode;
+        }
+
+        bindEvents();
+
+        // 初始渲染
+        setUiStatus('unpaired');
+        updateTopbarMeta();
+        updateControls();
+        updateStageNotice();
+        syncPairForm();
+        layoutStage();
+        requestRedraw();
+
+        if (typeof ResizeObserver === 'function') {
+          const observer = new ResizeObserver(() => layoutStage());
+          observer.observe(el.stageArea);
+        }
+        window.addEventListener('resize', layoutStage);
+        window.addEventListener('orientationchange', () => setTimeout(layoutStage, 120));
+
+        requestAnimationFrame(() => {
+          layoutStage();
+          if (!el.pairingOverlay.hidden && window.matchMedia('(pointer: fine)').matches) {
+            try { el.codeInput.focus(); } catch (err) { /* ignore */ }
+          }
+        });
+      }
+
+      function bindEvents() {
+        // 配对表单
+        el.pairForm.addEventListener('submit', onPairSubmit);
+        el.codeInput.addEventListener('input', () => {
+          const digits = el.codeInput.value.replace(/\D+/g, '').slice(0, 6);
+          if (digits !== el.codeInput.value) el.codeInput.value = digits;
+          hidePairError();
+          syncPairForm();
+        });
+
+        // 工具栏
+        toolButtons.forEach((btn) => {
+          btn.addEventListener('click', () => selectTool(btn.dataset.tool));
+        });
+        widthButtons.forEach((btn) => {
+          btn.addEventListener('click', () => selectLineWidth(Number(btn.dataset.width)));
+        });
+        el.undoBtn.addEventListener('click', requestUndo);
+        el.clearBtn.addEventListener('click', openConfirm);
+
+        // 清空确认
+        el.confirmCancel.addEventListener('click', () => closeConfirm(true));
+        el.confirmClear.addEventListener('click', confirmClear);
+        el.confirmOverlay.addEventListener('click', (event) => {
+          if (event.target === el.confirmOverlay) closeConfirm(true);
+        });
+
+        // 画面加载
+        el.frameImage.addEventListener('load', onFrameLoaded);
+        el.frameImage.addEventListener('error', onFrameError);
+
+        // 指针：Pointer Events 同时覆盖鼠标、触摸与手写笔
+        el.board.addEventListener('pointerdown', onPointerDown);
+        el.board.addEventListener('pointermove', onPointerMove);
+        el.board.addEventListener('lostpointercapture', (event) => finishLocalGesture(event, true));
+        window.addEventListener('pointerup', (event) => finishLocalGesture(event, true));
+        window.addEventListener('pointercancel', (event) => finishLocalGesture(event, true));
+
+        // 键盘增强 & 页面生命周期
+        window.addEventListener('keydown', onGlobalKeydown);
+        window.addEventListener('pagehide', purgeSocket);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) {
+            layoutStage();
+            requestRedraw();
+          }
+        });
+      }
+
+      // ===================================================================
+      // UI 状态更新
+      // ===================================================================
+      function setUiStatus(status) {
+        uiStatus = status;
+        const meta = STATUS_META[status] || STATUS_META.unpaired;
+        el.statusPill.className = 'status ' + meta.cls;
+        el.statusText.textContent = meta.text;
+        updateControls();
+        updateStageNotice();
+      }
+
+      function updateTopbarMeta() {
+        const connected = uiStatus === 'connected';
+
+        el.permissionChip.hidden = !connected;
+        if (connected) {
+          el.permissionChip.textContent = allowAnnotation ? '可以标注' : '只读观看';
+          el.permissionChip.className = 'chip ' + (allowAnnotation ? 'chip-accent' : 'chip-warning');
+        }
+
+        el.clientCount.hidden = !connected;
+        if (connected) el.clientCount.textContent = '在线 ' + clients.length;
+
+        el.frameInfo.hidden = !connected || !frameInfo;
+        if (frameInfo) el.frameInfo.textContent = frameInfo.width + '×' + frameInfo.height;
+      }
+
+      function updateControls() {
+        const drawable = canDraw();
+
+        el.board.dataset.tool = tool;
+
+        toolButtons.forEach((btn) => {
+          const active = btn.dataset.tool === tool;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-pressed', String(active));
+          btn.disabled = !drawable;
+        });
+
+        widthButtons.forEach((btn) => {
+          const active = Number(btn.dataset.width) === lineWidth;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-checked', String(active));
+          btn.disabled = !drawable;
+        });
+
+        el.undoBtn.disabled = !drawable || undoPending || !hasOwnCompletedStroke();
+        el.clearBtn.disabled = !drawable || clearPending;
+        el.board.classList.toggle('drawable', drawable);
+
+        updateTopbarMeta();
+      }
+
+      function updateStageNotice() {
+        let text = null;
+        let urgent = false;
+
+        if (uiStatus === 'reconnecting') {
+          text = '连接已断开，正在重连…';
+          urgent = true;
+        } else if (uiStatus === 'connected' && !frameReady) {
+          text = frameNotice || '等待发起端画面…';
+        }
+
+        if (text === null) {
+          el.stageNotice.hidden = true;
+          return;
+        }
+        el.stageNotice.hidden = false;
+        el.stageNoticeText.textContent = text;
+        el.stageSpinner.hidden = false;
+        el.stageSpinner.classList.toggle('spinner-urgent', urgent);
+      }
+
+      function showToast(message, durationMs) {
+        if (!message) return;
+        el.toast.textContent = message;
+        el.toast.classList.add('show');
+        if (toastTimer !== null) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.remove('show');
+          toastTimer = null;
+        }, durationMs || 2400);
+      }
+
+      // ===================================================================
+      // 配对表单与遮罩
+      // ===================================================================
+      function syncPairForm() {
+        if (!el.pairForm) return;
+        const ready = /^\d{6}$/.test(el.codeInput.value);
+        el.codeInput.disabled = pairingBusy;
+        el.pairSubmit.disabled = pairingBusy || !ready;
+        el.pairSubmit.textContent = pairingBusy ? '正在验证…' : overlaySubmitLabel;
+        el.pairForm.setAttribute('aria-busy', pairingBusy ? 'true' : 'false');
+      }
+
+      function showPairError(message) {
+        el.pairError.textContent = message;
+        el.pairError.hidden = !message;
+        el.codeInput.setAttribute('aria-invalid', message ? 'true' : 'false');
+      }
+
+      function hidePairError() {
+        el.pairError.textContent = '';
+        el.pairError.hidden = true;
+        el.codeInput.setAttribute('aria-invalid', 'false');
+      }
+
+      function showPairingOverlay(message) {
+        cancelActiveGesture();
+        closeConfirm(false);
+        el.pairingOverlay.hidden = false;
+        document.body.classList.add('modal-open');
+        showPairError(message || '');
+        syncPairForm();
+        if (window.matchMedia('(pointer: fine)').matches) {
+          setTimeout(() => {
+            if (el.pairingOverlay.hidden) return;
+            try {
+              el.codeInput.focus();
+              el.codeInput.select();
+            } catch (err) { /* ignore */ }
+          }, 30);
+        }
+      }
+
+      function hidePairingOverlay() {
+        el.pairingOverlay.hidden = true;
+        document.body.classList.remove('modal-open');
+        pairingBusy = false;
+        hidePairError();
+        el.codeInput.disabled = false;
+        try { el.codeInput.blur(); } catch (err) { /* ignore */ }
+      }
+
+      function onPairSubmit(event) {
+        if (event) event.preventDefault();
+        const code = el.codeInput.value;
+        if (!/^\d{6}$/.test(code)) {
+          showPairError('请输入 6 位数字配对码');
+          syncPairForm();
+          return;
+        }
+        if (pairingBusy) return;
+
+        hidePairError();
+        overlaySubmitLabel = '进入协作';
+        pairingBusy = true;
+        syncPairForm();
+
+        clearReconnectTimer();
+        stopFramePolling();
+        purgeSocket();
+        cancelActiveGesture();
+        closeConfirm(false);
+        undoPending = false;
+        clearPending = false;
+        authenticated = false;
+        sessionCode = code;
+
+        el.pairingOverlay.hidden = false;
+        document.body.classList.add('modal-open');
+        setUiStatus('connecting');
+        openSocket('initial', code);
+      }
+
+      // ===================================================================
+      // WebSocket 连接管理
+      // ===================================================================
+      function buildWsUrl() {
+        const scheme = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+        return scheme + window.location.host + '/ws';
+      }
+
+      function clearReconnectTimer() {
+        if (reconnectTimer !== null) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+      }
+
+      function purgeSocket() {
+        socketEpoch += 1;
+        const old = socket;
+        socket = null;
+        if (old) {
+          old.onopen = null;
+          old.onmessage = null;
+          old.onerror = null;
+          old.onclose = null;
+          try { old.close(1000, 'client reset'); } catch (err) { /* ignore */ }
+        }
+      }
+
+      function sendOn(sock, payload) {
+        if (!sock || sock.readyState !== WebSocket.OPEN) return false;
+        let text;
+        try {
+          text = JSON.stringify(payload);
+        } catch (err) {
+          return false;
+        }
+        if (utf8Length(text) > CONFIG.maxMessageBytes) return false;
+        try {
+          sock.send(text);
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function sendMessage(payload) {
+        return sendOn(socket, payload);
+      }
+
+      function openSocket(mode, code) {
+        clearReconnectTimer();
+        purgeSocket();
+        const epoch = ++socketEpoch;
+
+        let sock;
+        try {
+          sock = new WebSocket(buildWsUrl());
+        } catch (err) {
+          sock = null;
+        }
+        if (!sock) {
+          handleSocketClosed({ mode, closeCode: 1006, lastError: null });
+          return;
+        }
+
+        socket = sock;
+        let helloTimeoutHandle = null;
+        let gotSnapshot = false;
+        let lastError = null;
+
+        setUiStatus(mode === 'reconnect' ? 'reconnecting' : 'connecting');
+
+        sock.onopen = () => {
+          if (epoch !== socketEpoch || socket !== sock) return;
+          const hello = {
+            type: 'hello',
+            protocolVersion: CONFIG.protocolVersion,
+            code,
+            name: clientName,
+          };
+          if (isValidId(myClientId)) hello.clientId = myClientId;
+          sendOn(sock, hello);
+
+          helloTimeoutHandle = setTimeout(() => {
+            if (epoch !== socketEpoch || socket !== sock || gotSnapshot) return;
+            showToast('连接超时，正在重试…');
+            try { sock.close(); } catch (err) { /* ignore */ }
+          }, CONFIG.helloTimeoutMs);
+        };
+
+        sock.onmessage = (event) => {
+          if (epoch !== socketEpoch || socket !== sock) return;
+          if (typeof event.data !== 'string') return; // 仅处理文本帧
+          if (utf8Length(event.data) > CONFIG.maxMessageBytes) return;
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch (err) {
+            return;
+          }
+          if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+          if (msg.type === 'state_snapshot') {
+            gotSnapshot = true;
+            if (helloTimeoutHandle !== null) {
+              clearTimeout(helloTimeoutHandle);
+              helloTimeoutHandle = null;
+            }
+          }
+
+          if (msg.type === 'error') {
+            lastError = msg;
+            handleServerError(msg);
+            return;
+          }
+          handleServerMessage(msg);
+        };
+
+        sock.onerror = () => {
+          // 浏览器在 error 之后一定触发 close，统一在 onclose 中处理
+        };
+
+        sock.onclose = (event) => {
+          if (epoch !== socketEpoch || socket !== sock) return;
+          if (helloTimeoutHandle !== null) {
+            clearTimeout(helloTimeoutHandle);
+            helloTimeoutHandle = null;
+          }
+          socket = null;
+          handleSocketClosed({
+            mode,
+            closeCode: event.code,
+            lastError,
+            gotSnapshot,
+          });
+        };
+      }
+
+      function handleSocketClosed(info) {
+        const errCode = info.lastError && info.lastError.code ? info.lastError.code : null;
+        const fatal = FATAL_CLOSE_CODES.has(info.closeCode) || (errCode !== null && FATAL_ERROR_CODES.has(errCode));
+
+        if (info.mode === 'initial' && !authenticated) {
+          if (fatal) {
+            enterUnpaired(fatalMessage(info.closeCode, errCode, info.lastError));
+          } else {
+            enterPairingFailure(networkFailureMessage(info.closeCode));
+          }
+          return;
+        }
+
+        if (fatal) {
+          enterUnpaired(fatalMessage(info.closeCode, errCode, info.lastError));
+          return;
+        }
+
+        // 已配对后的非致命中断（1006 网络错误 / 1001 服务端停止 / 1011 等）：自动重连
+        enterReconnecting();
+        scheduleReconnect();
+      }
+
+      function scheduleReconnect() {
+        clearReconnectTimer();
+        const delay = Math.min(
+          CONFIG.reconnectMaxMs,
+          CONFIG.reconnectBaseMs * Math.pow(2, reconnectAttempt)
+        ) + Math.floor(Math.random() * 300);
+        reconnectAttempt += 1;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (uiStatus !== 'reconnecting' || !sessionCode) return;
+          openSocket('reconnect', sessionCode);
+        }, delay);
+      }
+
+      function fatalMessage(closeCode, errCode, lastError) {
+        if (errCode === 'INVALID_CODE') return '配对码不正确，请核对发起端屏幕上的 6 位数字';
+        if (errCode === 'RATE_LIMITED' || closeCode === 4005) return '尝试次数过多，请稍后再试';
+        if (errCode === 'UNSUPPORTED_VERSION') return '协议版本不兼容，请更新页面或发起端后重试';
+        if (errCode === 'HELLO_TIMEOUT' || closeCode === 4002) return '连接超时，请确认发起端仍在共享后重试';
+        if (errCode === 'SUPERSEDED' || closeCode === 4003) {
+          return '当前页面已被同一浏览器的新连接替换，如需继续请重新配对';
+        }
+        if (errCode === 'MESSAGE_TOO_LARGE' || closeCode === 4004) return '消息超出大小限制，连接已断开，请重新配对';
+        if (closeCode === 4001) return '配对失败，请核对发起端屏幕上的配对码后重试';
+        if (closeCode === 1008) return '连接因异常消息被关闭，请重新配对';
+        if (lastError && lastError.message) return String(lastError.message);
+        return '连接已断开，请重新配对';
+      }
+
+      function networkFailureMessage(closeCode) {
+        if (closeCode === 1006) return '无法连接到发起端，请确认与发起端处于同一局域网，且地址与端口正确';
+        if (closeCode === 1001) return '发起端已停止共享，请让发起端重新开始共享后再配对';
+        if (closeCode === 1000) return '连接被发起端关闭，请确认其正在共享后重试';
+        return '连接失败，请确认发起端可用后重试';
+      }
+
+      function enterPairingFailure(message) {
+        clearReconnectTimer();
+        stopFramePolling();
+        cancelActiveGesture();
+        closeConfirm(false);
+        undoPending = false;
+        clearPending = false;
+        frameReady = false;
+        setUiStatus('disconnected');
+        pairingBusy = false;
+        overlaySubmitLabel = '重新配对';
+        showPairingOverlay(message);
+        syncPairForm();
+        updateControls();
+        updateStageNotice();
+      }
+
+      function enterUnpaired(message) {
+        clearReconnectTimer();
+        stopFramePolling();
+        purgeSocket();
+        closeConfirm(false);
+        cancelActiveGesture();
+        authenticated = false;
+        undoPending = false;
+        clearPending = false;
+        resetSessionUi();
+        setUiStatus('disconnected');
+        pairingBusy = false;
+        overlaySubmitLabel = '重新配对';
+        showPairingOverlay(message);
+        syncPairForm();
+      }
+
+      function enterReconnecting() {
+        closeConfirm(false);
+        cancelActiveGesture();
+        undoPending = false;
+        clearPending = false;
+        stopFramePolling();
+        frameReady = false;
+        setUiStatus('reconnecting');
+        updateControls();
+        updateStageNotice();
+        updateTopbarMeta();
+        requestRedraw();
+      }
+
+      function resetSessionUi() {
+        strokes = [];
+        strokesById = new Map();
+        clients = [];
+        sessionId = '';
+        revision = 0;
+        allowAnnotation = true;
+        frameReady = false;
+        frameNotice = '';
+        frameInfo = null;
+        frameAspect = 16 / 9;
+
+        if (pendingFrameObjectUrl) {
+          URL.revokeObjectURL(pendingFrameObjectUrl);
+          pendingFrameObjectUrl = null;
+        }
+        if (frameImageObjectUrl) {
+          URL.revokeObjectURL(frameImageObjectUrl);
+          frameImageObjectUrl = null;
+        }
+        el.frameImage.classList.remove('ready');
+        el.frameImage.removeAttribute('src');
+
+        cancelActiveGesture();
+        layoutStage();
+        updateTopbarMeta();
+        updateControls();
+        updateStageNotice();
+        requestRedraw();
+      }
+
+      // ===================================================================
+      // 服务端消息处理
+      // ===================================================================
+      function handleServerMessage(msg) {
+        switch (msg.type) {
+          case 'state_snapshot':
+            handleSnapshot(msg);
+            break;
+          case 'draw_relay':
+            handleRelay(msg);
+            break;
+          case 'undo_ack':
+            handleUndoAck(msg);
+            break;
+          case 'clear_ack':
+            handleClearAck(msg);
+            break;
+          case 'permission_update':
+            handlePermissionUpdate(msg);
+            break;
+          default:
+            // 未知消息类型：向前兼容，直接忽略
+            break;
+        }
+      }
+
+      function handleServerError(msg) {
+        if (msg.code === 'ANNOTATION_DISABLED') {
+          undoPending = false;
+          clearPending = false;
+          closeConfirm(false);
+          updateControls();
+        }
+        if (AUTH_WAIT_ERROR_CODES.has(msg.code)) {
+          // 认证类致命错误：等待紧接着的 close 事件统一进入遮罩/重连逻辑
+          if (msg.code === 'RATE_LIMITED' && uiStatus === 'connected') {
+            showToast('操作过于频繁，请稍后再试');
+          }
+          return;
+        }
+        showToast(NONFATAL_ERROR_TEXT[msg.code] || msg.message || '操作失败');
+        updateControls();
+      }
+
+      function normalizeClients(rawClients) {
+        const result = [];
+        const seen = new Set();
+        if (!Array.isArray(rawClients)) return result;
+        for (const raw of rawClients) {
+          if (!raw || typeof raw !== 'object') continue;
+          const id = typeof raw.clientId === 'string' ? raw.clientId : '';
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          result.push({
+            clientId: id,
+            name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 32) : '浏览器',
+          });
+        }
+        return result;
+      }
+
+      function sanitizeStroke(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const strokeId = raw.strokeId;
+        const clientId = raw.clientId;
+        if (typeof strokeId !== 'string' || typeof clientId !== 'string') return null;
+        if (!TOOLS.includes(raw.tool) || !WIDTHS.includes(raw.lineWidth)) return null;
+        if (!Array.isArray(raw.points) || raw.points.length === 0) return null;
+
+        const rawPoints = raw.points.slice(0, raw.tool === 'rect' || raw.tool === 'arrow' ? raw.points.length : CONFIG.maxPointsPerStroke);
+        const points = [];
+        for (const rp of rawPoints) {
+          const p = toPoint(rp);
+          if (p) points.push(p);
+        }
+        if (points.length === 0) return null;
+
+        if (raw.tool === 'rect' || raw.tool === 'arrow') {
+          // 形状始终保留 [起点, 终点]
+          return {
+            strokeId,
+            clientId,
+            tool: raw.tool,
+            lineWidth: raw.lineWidth,
+            points: [points[0], points[points.length - 1]],
+            finished: raw.finished !== false,
+          };
+        }
+        return {
+          strokeId,
+          clientId,
+          tool: raw.tool,
+          lineWidth: raw.lineWidth,
+          points,
+          finished: raw.finished !== false,
+        };
+      }
+
+      function handleSnapshot(msg) {
+        if (msg.protocolVersion !== CONFIG.protocolVersion) {
+          enterUnpaired('协议版本不兼容，请更新页面或发起端后重试');
+          return;
+        }
+
+        authenticated = true;
+        if (typeof msg.clientId === 'string' && isValidId(msg.clientId)) {
+          myClientId = msg.clientId;
+          storageSet(STORAGE_KEY_CLIENT, myClientId);
+        }
+        if (sessionCode) storageSet(STORAGE_KEY_CODE, sessionCode);
+        sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+        revision = finiteNumber(msg.revision) ? msg.revision : 0;
+        allowAnnotation = msg.allowAnnotation !== false;
+        clients = normalizeClients(msg.clients);
+
+        // 快照是唯一状态来源：丢弃任何本地手势，整体替换（绝不追加，避免重连后重复渲染）
+        cancelActiveGesture();
+        strokes = [];
+        strokesById = new Map();
+        if (Array.isArray(msg.strokes)) {
+          for (const raw of msg.strokes) {
+            const stroke = sanitizeStroke(raw);
+            if (!stroke) continue;
+            if (strokesById.has(stroke.strokeId)) continue; // 按 strokeId 去重
+            strokes.push(stroke);
+            strokesById.set(stroke.strokeId, stroke);
+          }
+        }
+
+        undoPending = false;
+        clearPending = false;
+        reconnectAttempt = 0;
+        clearReconnectTimer();
+        closeConfirm(false);
+
+        // 画面：重连后等待新帧到来前不允许绘制，避免在旧画面上误画
+        frameReady = false;
+        frameNotice = '';
+        layoutStage();
+        hidePairingOverlay();
+        setUiStatus('connected');
+        startFramePolling();
+        requestRedraw();
+        updateTopbarMeta();
+        updateControls();
+        updateStageNotice();
+      }
+
+      function appendPointWithCap(stroke, point) {
+        const last = stroke.points[stroke.points.length - 1];
+        if (samePoint(last, point)) return;
+        if (stroke.points.length >= CONFIG.maxPointsPerStroke) return;
+        stroke.points.push(point);
+      }
+
+      function handleRelay(msg) {
+        const event = msg.event;
+        const strokeId = msg.strokeId;
+        const clientId = msg.clientId;
+        if (typeof strokeId !== 'string' || typeof clientId !== 'string') return;
+        const point = toPoint(msg.point);
+        if (!point) return;
+
+        if (finiteNumber(msg.revision)) revision = Math.max(revision, msg.revision);
+
+        if (event === 'start') {
+          if (strokesById.has(strokeId)) return; // 幂等：已存在则忽略，防止重复渲染
+          if (!TOOLS.includes(msg.tool) || !WIDTHS.includes(msg.lineWidth)) return;
+          if (strokes.length >= CONFIG.maxStrokes) return; // 状态机已限制；客户端仅做防御
+          const stroke = {
+            strokeId,
+            clientId,
+            tool: msg.tool,
+            lineWidth: msg.lineWidth,
+            points: [point],
+            finished: false,
+          };
+          strokes.push(stroke);
+          strokesById.set(strokeId, stroke);
+          updateControls();
+          requestRedraw();
+          return;
+        }
+
+        const stroke = strokesById.get(strokeId);
+        if (!stroke || stroke.finished) return; // 未知/已完成：幂等忽略
+
+        if (event === 'move') {
+          if (stroke.tool === 'rect' || stroke.tool === 'arrow') {
+            if (stroke.points.length >= 2) stroke.points[1] = point;
+            else stroke.points.push(point);
+          } else {
+            appendPointWithCap(stroke, point);
+          }
+          requestRedraw();
+          return;
+        }
+
+        if (event === 'end') {
+          if (stroke.tool === 'rect' || stroke.tool === 'arrow') {
+            if (stroke.points.length >= 2) stroke.points[1] = point;
+            else stroke.points.push(point);
+          } else {
+            appendPointWithCap(stroke, point);
+          }
+          stroke.finished = true;
+
+          // 服务端在 permission_update(false) 前会向“全部客户端（含所有者）”广播强制结束；
+          // 若结束的是本地进行中的手势，仅收尾本地手势，不追加新笔画。
+          if (stroke.clientId === myClientId && localStroke && localStroke.strokeId === strokeId) {
+            cancelActiveGesture();
+          }
+          updateControls();
+          requestRedraw();
+        }
+      }
+
+      function handleUndoAck(msg) {
+        if (finiteNumber(msg.revision)) revision = Math.max(revision, msg.revision);
+        undoPending = false;
+        const removedId = typeof msg.removedStrokeId === 'string' ? msg.removedStrokeId : null;
+        if (removedId) {
+          const stroke = strokesById.get(removedId);
+          if (stroke) {
+            strokesById.delete(removedId);
+            strokes = strokes.filter((item) => item !== stroke);
+            if (localStroke && localStroke.strokeId === removedId) cancelActiveGesture();
+          }
+        } else {
+          showToast('没有可撤销的标注');
+        }
+        updateControls();
+        requestRedraw();
+      }
+
+      function handleClearAck(msg) {
+        if (finiteNumber(msg.revision)) revision = Math.max(revision, msg.revision);
+        clearPending = false;
+        closeConfirm(false);
+        cancelActiveGesture();
+        strokes = [];
+        strokesById = new Map();
+        showToast(msg.by === myClientId ? '画布已清空' : '其他协作者清空了画布');
+        updateControls();
+        requestRedraw();
+      }
+
+      function handlePermissionUpdate(msg) {
+        const previous = allowAnnotation;
+        allowAnnotation = msg.allowAnnotation === true;
+        if (finiteNumber(msg.revision)) revision = Math.max(revision, msg.revision);
+        undoPending = false;
+        clearPending = false;
+
+        if (!allowAnnotation) {
+          closeConfirm(false);
+          // 正常情况下服务端已先广播 draw_relay end；若本地仍有手势（极端竞争），本地收尾且不再发送
+          if (localStroke) localStroke.finished = true;
+          cancelActiveGesture();
+        }
+
+        updateControls();
+        updateTopbarMeta();
+        requestRedraw();
+        updateStageNotice();
+
+        if (previous !== allowAnnotation) {
+          showToast(allowAnnotation
+            ? '发起端已允许浏览器标注'
+            : '发起端已暂停浏览器标注，当前为只读观看');
+        }
+      }
+
+      // ===================================================================
+      // 画面轮询：/frame.jpg
+      // ===================================================================
+      function setFrameNotice(text) {
+        frameNotice = text;
+        if (uiStatus === 'connected') updateStageNotice();
+      }
+
+      function markFrameUnavailable() {
+        if (frameReady) frameReady = false;
+        updateControls();
+        updateStageNotice();
+      }
+
+      function applyFrameBlob(blob) {
+        if (pendingFrameObjectUrl) {
+          URL.revokeObjectURL(pendingFrameObjectUrl);
+          pendingFrameObjectUrl = null;
+        }
+        const url = URL.createObjectURL(blob);
+        pendingFrameObjectUrl = url;
+        el.frameImage.src = url;
+      }
+
+      function onFrameLoaded() {
+        const loadedUrl = el.frameImage.currentSrc || el.frameImage.src;
+        if (!pendingFrameObjectUrl || loadedUrl !== pendingFrameObjectUrl) return;
+
+        const previousUrl = frameImageObjectUrl;
+        frameImageObjectUrl = pendingFrameObjectUrl;
+        pendingFrameObjectUrl = null;
+        if (previousUrl && previousUrl !== frameImageObjectUrl) {
+          URL.revokeObjectURL(previousUrl);
+        }
+        el.frameImage.classList.add('ready');
+
+        const width = el.frameImage.naturalWidth || 0;
+        const height = el.frameImage.naturalHeight || 0;
+        if (width > 0 && height > 0) {
+          frameInfo = { width, height };
+          const newAspect = width / height;
+          const aspectChanged = Math.abs(newAspect - frameAspect) > 0.0005;
+          frameAspect = newAspect;
+          if (aspectChanged) layoutStage();
+          else resizeBoard();
+        }
+        frameNotice = '';
+        frameReady = true;
+
+        updateTopbarMeta();
+        updateControls();
+        updateStageNotice();
+        requestRedraw();
+      }
+
+      function onFrameError() {
+        if (pendingFrameObjectUrl) {
+          URL.revokeObjectURL(pendingFrameObjectUrl);
+          pendingFrameObjectUrl = null;
+        }
+        frameReady = false;
+        setFrameNotice('画面加载失败，正在重试…');
+        updateControls();
+        updateStageNotice();
+      }
+
+      function startFramePolling() {
+        stopFramePolling();
+        const token = ++pollToken;
+
+        const tick = async () => {
+          if (token !== pollToken) return;
+          let delay = CONFIG.pollIntervalMs;
+          try {
+            // 递归 setTimeout：上一轮结束后才安排下一轮，不并发重叠
+            const frameUrl = FRAME_TOKEN
+              ? '/frame.jpg?token=' + encodeURIComponent(FRAME_TOKEN)
+              : '/frame.jpg';
+            const response = await fetch(frameUrl, { cache: 'no-store', credentials: 'same-origin' });
+            if (token !== pollToken) return;
+
+            if (response.status === 200) {
+              const blob = await response.blob();
+              if (token !== pollToken) return;
+              if (blob.size === 0) {
+                setFrameNotice('画面数据为空，正在重试…');
+                markFrameUnavailable();
+                delay = CONFIG.slowPollMs;
+              } else {
+                applyFrameBlob(blob);
+                delay = CONFIG.pollIntervalMs;
+              }
+            } else if (response.status === 503) {
+              setFrameNotice('发起端已连接，等待画面…');
+              markFrameUnavailable();
+              delay = CONFIG.slowPollMs;
+            } else if (response.status === 403) {
+              setFrameNotice('画面令牌已失效，请刷新页面后重新配对…');
+              markFrameUnavailable();
+              delay = CONFIG.slowPollMs;
+            } else {
+              setFrameNotice('画面暂不可用（HTTP ' + response.status + '），正在重试…');
+              markFrameUnavailable();
+              delay = CONFIG.slowPollMs;
+            }
+          } catch (err) {
+            if (token !== pollToken) return;
+            setFrameNotice('正在等待发起端画面…');
+            markFrameUnavailable();
+            delay = CONFIG.slowPollMs;
+          }
+
+          if (token === pollToken) {
+            framePollTimer = setTimeout(tick, delay);
+          }
+        };
+
+        framePollTimer = setTimeout(tick, 0);
+      }
+
+      function stopFramePolling() {
+        pollToken += 1;
+        if (framePollTimer !== null) {
+          clearTimeout(framePollTimer);
+          framePollTimer = null;
+        }
+      }
+
+      // ===================================================================
+      // 画布尺寸与渲染
+      // ===================================================================
+      function layoutStage() {
+        if (!el.stageArea) return;
+        const style = getComputedStyle(el.stageArea);
+        const availableWidth = Math.max(0, el.stageArea.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+        const availableHeight = Math.max(0, el.stageArea.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
+        const aspect = frameAspect > 0 ? frameAspect : 16 / 9;
+
+        let width = availableWidth;
+        let height = width / aspect;
+        if (height > availableHeight) {
+          height = availableHeight;
+          width = height * aspect;
+        }
+        width = Math.max(1, Math.floor(width));
+        height = Math.max(1, Math.floor(height));
+
+        el.stage.style.width = width + 'px';
+        el.stage.style.height = height + 'px';
+        resizeBoard();
+      }
+
+      function resizeBoard() {
+        const cssWidth = el.board.clientWidth || 0;
+        const cssHeight = el.board.clientHeight || 0;
+        if (cssWidth <= 0 || cssHeight <= 0) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+        const width = Math.max(1, Math.round(cssWidth * dpr));
+        const height = Math.max(1, Math.round(cssHeight * dpr));
+        if (el.board.width !== width || el.board.height !== height) {
+          el.board.width = width;
+          el.board.height = height;
+        }
+        requestRedraw();
+      }
+
+      function requestRedraw() {
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          drawBoard();
+        });
+      }
+
+      function pointsCollapsed(points) {
+        const first = points[0];
+        for (let i = 1; i < points.length; i += 1) {
+          if (!samePoint(first, points[i])) return false;
+        }
+        return true;
+      }
+
+      function drawSingleStroke(stroke, W, H, scale) {
+        const points = stroke.points;
+        if (!points || points.length === 0) return;
+
+        const isEraser = stroke.tool === 'eraser';
+        boardCtx.globalCompositeOperation = isEraser ? 'destination-out' : 'source-over';
+        boardCtx.lineJoin = 'round';
+        boardCtx.lineCap = 'round';
+
+        const referenceWidth = stroke.lineWidth * (isEraser ? CONFIG.eraserWidthMultiplier : 1);
+        const width = Math.max(1, referenceWidth * scale);
+        boardCtx.lineWidth = width;
+        const color = isEraser ? '#000000' : ACCENT;
+        boardCtx.strokeStyle = color;
+        boardCtx.fillStyle = color;
+
+        if (stroke.tool === 'rect') {
+          const a = points[0];
+          const b = points[points.length - 1];
+          const x = Math.min(a.x, b.x) * W;
+          const y = Math.min(a.y, b.y) * H;
+          const w = Math.abs(b.x - a.x) * W;
+          const h = Math.abs(b.y - a.y) * H;
+          if (w >= 0.5 || h >= 0.5) {
+            boardCtx.strokeRect(x, y, w, h);
+          }
+        } else if (stroke.tool === 'arrow') {
+          const a = points[0];
+          const b = points[points.length - 1];
+          const x0 = a.x * W;
+          const y0 = a.y * H;
+          const x1 = b.x * W;
+          const y1 = b.y * H;
+          const length = Math.hypot(x1 - x0, y1 - y0);
+          if (length >= 0.5) {
+            const angle = Math.atan2(y1 - y0, x1 - x0);
+            // 箭头头部：两条与主线夹角 30° 的翼，长度取 max(4×lineWidth, 12) 参考单位且不超过主线 60%
+            const headLength = Math.min(length * 0.6, Math.max(4 * stroke.lineWidth, 12) * scale);
+            boardCtx.beginPath();
+            boardCtx.moveTo(x0, y0);
+            boardCtx.lineTo(x1, y1);
+            boardCtx.stroke();
+
+            boardCtx.beginPath();
+            for (const sign of [-1, 1]) {
+              const wingAngle = angle + sign * ARROW_SPREAD;
+              boardCtx.moveTo(x1, y1);
+              boardCtx.lineTo(x1 - headLength * Math.cos(wingAngle), y1 - headLength * Math.sin(wingAngle));
+            }
+            boardCtx.stroke();
+          }
+        } else {
+          // pen / eraser：自由曲线；单点或重合点绘制圆点
+          if (points.length === 1 || pointsCollapsed(points)) {
+            const p = points[0];
+            boardCtx.beginPath();
+            boardCtx.arc(p.x * W, p.y * H, width / 2, 0, Math.PI * 2);
+            boardCtx.fill();
+          } else {
+            boardCtx.beginPath();
+            boardCtx.moveTo(points[0].x * W, points[0].y * H);
+            for (let i = 1; i < points.length; i += 1) {
+              boardCtx.lineTo(points[i].x * W, points[i].y * H);
+            }
+            boardCtx.stroke();
+          }
+        }
+
+        boardCtx.globalCompositeOperation = 'source-over';
+      }
+
+      function drawBoard() {
+        if (!boardCtx) return;
+        const W = el.board.width;
+        const H = el.board.height;
+        if (W <= 0 || H <= 0) return;
+
+        boardCtx.setTransform(1, 0, 0, 1, 0, 0);
+        boardCtx.globalAlpha = 1;
+        boardCtx.globalCompositeOperation = 'source-over';
+        boardCtx.clearRect(0, 0, W, H);
+
+        // 线宽按当前显示区最长边相对参考长边 960 等比缩放
+        const scale = Math.max(W, H) / CONFIG.widthReferenceLongEdge;
+        for (const stroke of strokes) {
+          drawSingleStroke(stroke, W, H, scale);
+        }
+        boardCtx.globalCompositeOperation = 'source-over';
+      }
+
+      // ===================================================================
+      // 本地绘制（乐观渲染 + WS 增量发送）
+      // ===================================================================
+      function canDraw() {
+        return uiStatus === 'connected'
+          && authenticated
+          && allowAnnotation
+          && frameReady
+          && socket !== null
+          && socket.readyState === WebSocket.OPEN;
+      }
+
+      function hasOwnCompletedStroke() {
+        return strokes.some((stroke) => stroke.clientId === myClientId && stroke.finished);
+      }
+
+      function selectTool(nextTool) {
+        if (!TOOLS.includes(nextTool) || !canDraw()) return;
+        tool = nextTool;
+        updateControls();
+      }
+
+      function selectLineWidth(nextWidth) {
+        if (!WIDTHS.includes(nextWidth) || !canDraw()) return;
+        lineWidth = nextWidth;
+        updateControls();
+      }
+
+      function requestUndo() {
+        if (!canDraw() || undoPending) return;
+        if (!hasOwnCompletedStroke()) {
+          showToast('没有可撤销的标注');
+          return;
+        }
+        if (!sendMessage({ type: 'undo' })) {
+          showToast('连接已断开，正在重连…');
+          return;
+        }
+        undoPending = true;
+        updateControls();
+      }
+
+      function openConfirm() {
+        if (!canDraw() || clearPending) return;
+        el.confirmOverlay.hidden = false;
+        setTimeout(() => {
+          try { el.confirmCancel.focus(); } catch (err) { /* ignore */ }
+        }, 0);
+      }
+
+      function closeConfirm(restoreFocus) {
+        if (!el.confirmOverlay || el.confirmOverlay.hidden) return;
+        el.confirmOverlay.hidden = true;
+        if (restoreFocus) {
+          try { el.clearBtn.focus(); } catch (err) { /* ignore */ }
+        }
+      }
+
+      function confirmClear() {
+        if (el.confirmOverlay.hidden) return;
+        closeConfirm(false);
+        if (!canDraw()) return;
+        clearPending = true;
+        updateControls();
+        if (!sendMessage({ type: 'clear_all' })) {
+          clearPending = false;
+          updateControls();
+          showToast('连接已断开，正在重连…');
+        }
+      }
+
+      function pointFromEvent(event) {
+        const rect = el.board.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        if (!finiteNumber(event.clientX) || !finiteNumber(event.clientY)) return null;
+        return {
+          x: clamp01((event.clientX - rect.left) / rect.width),
+          y: clamp01((event.clientY - rect.top) / rect.height),
+        };
+      }
+
+      function cancelActiveGesture() {
+        const pointerId = activePointerId;
+        activePointerId = null;
+        localStroke = null;
+        lastSentPoint = null;
+        if (pointerId !== null && el.board) {
+          try {
+            if (el.board.hasPointerCapture(pointerId)) el.board.releasePointerCapture(pointerId);
+          } catch (err) { /* ignore */ }
+        }
+      }
+
+      function onPointerDown(event) {
+        if (!canDraw()) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return; // 仅鼠标左键
+        if (localStroke) return; // 同一时刻只允许一条本地活动笔画（多指时忽略额外指针）
+
+        const point = pointFromEvent(event);
+        if (!point) return;
+        event.preventDefault();
+
+        const stroke = {
+          strokeId: nextStrokeId(),
+          clientId: myClientId,
+          tool,
+          lineWidth,
+          points: [point],
+          finished: false,
+        };
+        const started = sendMessage({
+          type: 'draw_start',
+          strokeId: stroke.strokeId,
+          tool: stroke.tool,
+          lineWidth: stroke.lineWidth,
+          point,
+        });
+        if (!started) {
+          showToast('连接已断开，正在重连…');
+          return;
+        }
+
+        localStroke = stroke;
+        activePointerId = event.pointerId;
+        lastSentPoint = point;
+        strokes.push(stroke);
+        strokesById.set(stroke.strokeId, stroke);
+        try { el.board.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+
+        updateControls();
+        requestRedraw();
+      }
+
+      function onPointerMove(event) {
+        if (!localStroke || event.pointerId !== activePointerId) return;
+        if (!canDraw()) return; // 断开/只读/画面暂停时不再追加点（结束时仍会尝试收尾）
+
+        let samples = null;
+        if (typeof event.getCoalescedEvents === 'function') {
+          try { samples = event.getCoalescedEvents(); } catch (err) { samples = null; }
+        }
+        const events = (samples && samples.length > 0) ? samples : [event];
+        for (const sample of events) {
+          const point = pointFromEvent(sample);
+          if (!point) continue;
+          if (lastSentPoint && Math.hypot(point.x - lastSentPoint.x, point.y - lastSentPoint.y) < CONFIG.minPointDistance) {
+            continue;
+          }
+          if (!appendLocalPoint(point)) break;
+        }
+      }
+
+      function appendLocalPoint(point) {
+        const stroke = localStroke;
+        if (!stroke || stroke.finished) return false;
+
+        const isShape = stroke.tool === 'rect' || stroke.tool === 'arrow';
+        if (isShape) {
+          if (stroke.points.length >= 2 && samePoint(stroke.points[1], point)) return true;
+        } else {
+          const last = stroke.points[stroke.points.length - 1];
+          if (samePoint(last, point)) return true;
+          if (stroke.points.length >= CONFIG.maxPointsPerStroke) return false;
+        }
+
+        if (!sendMessage({ type: 'draw_move', strokeId: stroke.strokeId, point })) return false;
+
+        if (isShape) {
+          if (stroke.points.length >= 2) stroke.points[1] = point;
+          else stroke.points.push(point);
+        } else {
+          stroke.points.push(point);
+        }
+        lastSentPoint = point;
+        requestRedraw();
+        return true;
+      }
+
+      function finishLocalGesture(event, sendEnd) {
+        if (!localStroke) return;
+        if (event && typeof event.pointerId === 'number' && activePointerId !== null && event.pointerId !== activePointerId) return;
+
+        const stroke = localStroke;
+        let finalPoint = lastSentPoint || stroke.points[stroke.points.length - 1] || null;
+        if (event && event.type === 'pointerup') {
+          const p = pointFromEvent(event);
+          if (p) finalPoint = p;
+        }
+        if (!finalPoint) {
+          cancelActiveGesture();
+          return;
+        }
+
+        // 本地按与服务端 finishStroke 相同的规则写入终点
+        if (stroke.tool === 'rect' || stroke.tool === 'arrow') {
+          if (stroke.points.length >= 2) stroke.points[1] = finalPoint;
+          else stroke.points.push(finalPoint);
+        } else {
+          const last = stroke.points[stroke.points.length - 1];
+          if (!samePoint(last, finalPoint) && stroke.points.length < CONFIG.maxPointsPerStroke) {
+            stroke.points.push(finalPoint);
+          }
+        }
+        stroke.finished = true;
+        lastSentPoint = finalPoint;
+
+        cancelActiveGesture();
+
+        if (sendEnd) {
+          sendMessage({ type: 'draw_end', strokeId: stroke.strokeId, point: finalPoint });
+        }
+        updateControls();
+        requestRedraw();
+      }
+
+      // ===================================================================
+      // 键盘快捷键（桌面增强，非必需）
+      // ===================================================================
+      function trapFocus(event, container) {
+        const focusable = Array.from(container.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+          .filter((node) => node.offsetParent !== null);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        } else if (!container.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+
+      function onGlobalKeydown(event) {
+        if (!el.pairingOverlay.hidden) {
+          if (event.key === 'Tab') trapFocus(event, el.pairPanel);
+          return;
+        }
+        if (!el.confirmOverlay.hidden) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeConfirm(true);
+          } else if (event.key === 'Tab') {
+            trapFocus(event, el.confirmOverlay.querySelector('.confirm-panel'));
+          }
+          return;
+        }
+
+        const target = event.target;
+        const tagName = target && target.tagName ? target.tagName : '';
+        if (tagName === 'INPUT' || tagName === 'TEXTAREA' || (target && target.isContentEditable)) return;
+
+        if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+          if (String(event.key).toLowerCase() === 'z' && canDraw()) {
+            event.preventDefault();
+            requestUndo();
+          }
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+        const key = String(event.key).toLowerCase();
+        const toolByKey = { p: 'pen', r: 'rect', a: 'arrow', e: 'eraser' };
+        if (toolByKey[key]) {
+          if (canDraw()) selectTool(toolByKey[key]);
+          return;
+        }
+        if (event.key === '[' || event.key === ']') {
+          if (!canDraw()) return;
+          const index = WIDTHS.indexOf(lineWidth);
+          const nextIndex = Math.min(WIDTHS.length - 1, Math.max(0, index + (event.key === ']' ? 1 : -1)));
+          selectLineWidth(WIDTHS[nextIndex]);
+        }
+      }
+
+      // ===================================================================
+      // 启动
+      // ===================================================================
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init, { once: true });
+      } else {
+        init();
+      }
+    })();
+  </script>
+</body>
+</html>

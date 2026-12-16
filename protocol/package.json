@@ -1,0 +1,17 @@
+{
+  "name": "airboard-protocol-regression",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AirBoard-Collab WebSocket 标注协议多客户端回归脚本（骨架，黑盒测试 /ws）",
+  "main": "relay-regression.js",
+  "scripts": {
+    "regression": "node relay-regression.js",
+    "check": "node --check relay-regression.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

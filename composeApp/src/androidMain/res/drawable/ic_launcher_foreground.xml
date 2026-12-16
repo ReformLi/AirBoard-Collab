@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：屏幕轮廓 + 底座 + 强调色批注笔迹（全部落在 66dp 安全区内） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M38,34 H70 A8,8 0 0 1 78,42 V64 A8,8 0 0 1 70,72 H38 A8,8 0 0 1 30,64 V42 A8,8 0 0 1 38,34 Z"
+        android:strokeColor="#F5F7FA"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,72 V79 M44,81 H64"
+        android:strokeColor="#F5F7FA"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41,58 L50,47 L56,54 L67,43"
+        android:strokeColor="#FF6B35"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4" />
+</vector>
