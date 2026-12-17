@@ -485,6 +485,7 @@ X-Frame-Height: 540
 - `false` 时，服务端先对**所有进行中的笔画**以最后有效点强制结束（每结束一条：`revision + 1`，并向全部客户端（含所有者）广播对应 `draw_relay{event:"end"}`），再广播 `permission_update`；已有已完成笔画保留。
 - `false` 期间，客户端发送的 `draw_start` / `draw_move` / `draw_end` / `undo` / `clear_all` 一律拒绝，仅向请求者返回 `error{code:"ANNOTATION_DISABLED"}`，不改变状态、不广播；连接保持。
 - 浏览器收到 `false` 后立即禁用工具栏与画布指针事件、取消未完成的本地手势；收到 `true` 后恢复。
+- `permission_update` 仅作用于 WebSocket 客户端（浏览器）；发起端（Android 悬浮批注层）作为共享发起方不受 `allowAnnotation` 限制，仍可在本地绘制与撤销/清空，其提交走与服务端相同状态机并广播 `draw_relay` / `undo_ack` / `clear_ack`（`clientId` 固定为 `android-overlay`，详见 5.9）。
 - 客户端不得发送该消息；服务端收到来自客户端的 `permission_update` 按 `INVALID_MESSAGE` 处理。
 
 ### 5.7 `error`（服务端 → 单个客户端）
@@ -537,6 +538,16 @@ X-Frame-Height: 540
 | `1008` | 策略违规（持续发送非法消息） | 不自动重连 |
 
 ---
+
+### 5.9 发起端本地提交（Android 悬浮批注层，无新增消息）
+
+发起端本地悬浮层**不是** WebSocket 会话，不经过 `hello` / 配对流程，但提交的标注与浏览器标注完全同构，复用现有消息类型与 `StrokeStore`：
+
+- 服务端为本地悬浮层保留固定 `clientId = "android-overlay"`（满足 `^[A-Za-z0-9_-]{8,64}$`），不占用 `clients` 列表；浏览器在 `hello` 中声明该 `clientId` 时，服务端会将其视为普通客户端并重新分配随机 `c-xxxxxxxx`，避免冒用本地身份或触发 `SUPERSEDED`；
+- 本地绘制 `draw_start` / `draw_move` / `draw_end`、撤销、清空分别写入与 WS 路径相同的状态机，`strokeId` 形如 `android-overlay-<序号>`；状态变更后向**全部**已认证 WS 客户端广播 `draw_relay`（`clientId = "android-overlay"`）、`undo_ack`（`clientId = "android-overlay"`）或 `clear_ack`（`by = "android-overlay"`），不新增消息字段；
+- 浏览器按普通标注渲染本地笔画；`undo` 语义仍为“只撤销自己（当前 WS clientId）最近一条已完成笔画”，因此浏览器不能撤销发起端本地笔画，发起端本地撤销也只影响自己的笔画；
+- `permission_update` 只限制 WS 客户端，不影响本地提交（见 5.6）；
+- 本地提交不受 64 KiB 单条消息上限约束（不经过 WS 帧），仍受笔画数与点数上限（`MAX_STROKES`、`MAX_POINTS_PER_STROKE`）、坐标裁剪与 `lineWidth ∈ {2,4,8}` 等状态机限制。
 
 ## 6. 坐标、线宽与渲染约定
 

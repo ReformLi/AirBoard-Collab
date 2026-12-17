@@ -330,7 +330,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | 窗口类型 | API 26+ 一律 `TYPE_APPLICATION_OVERLAY`（含 API 26/27）；仅 API < 26（minSdk 26 下不可达）回退 `TYPE_PHONE` | 需 `SYSTEM_ALERT_WINDOW`（`Settings.canDrawOverlays` 为 true 才允许 `addView`）；`TYPE_PHONE` 在 Android 8.0+ 对 targetSdk ≥ 26 的应用会抛 `BadTokenException`，故 API 26/27 也必须用 `TYPE_APPLICATION_OVERLAY`（纯函数 `floatingOverlayWindowType`） |
 | 尺寸 | `MATCH_PARENT × MATCH_PARENT`，`gravity = TOP or START` | 覆盖整个显示区，含状态栏/导航栏/挖孔 |
 | 全屏标志 | `FLAG_LAYOUT_IN_SCREEN`、`FLAG_LAYOUT_NO_LIMITS`、`PixelFormat.TRANSLUCENT`；API 28+ `layoutInDisplayCutoutMode`（API 30+ `ALWAYS`，28–29 `SHORT_EDGES`）；API 30+ `fitInsetsTypes = 0` | 完全透明、不受系统栏/输入法裁剪 |
-| 触摸/焦点 | `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` | 观看模式不拦截系统触摸，事件穿透到底下应用；绘制模式（下一批）再按需切换 |
+| 触摸/焦点 | `FLAG_NOT_FOCUSABLE`（始终）+ `FLAG_NOT_TOUCHABLE`（仅观看模式） | 观看模式触摸穿透到底下应用；绘制模式移除 `FLAG_NOT_TOUCHABLE` 拦截触摸，`FLAG_NOT_FOCUSABLE` 保证不抢焦点、不拦截返回/主页键；工具栏为独立小窗口（见第 12 节） |
 | 硬件加速 | `FLAG_HARDWARE_ACCELERATED` | 提升整层重绘性能 |
 | 采集隔离 | **不使用 `FLAG_SECURE`**（方案 A：接受悬浮层标注被采集进 `/frame.jpg`，浏览器端二次渲染） | 见 10.3 与 10.7 |
 
@@ -469,3 +469,95 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 - 单测：`FrameChangeDetectorTest`（采样阈值、Desktop 实现相同/微小/明显/尺寸变化、常量）、`FramePushPolicyTest`（降频/恢复窗口/暂停与恢复）；总计 81 项单测；
 - 回归：`AIRBOARD_RUN_REGRESSION=1` 基础 8 项 + `--edges` 14 项通过；
 - 真机/模拟器：静态画面 `frameSeq` 冻结且 CPU 显著低于动态画面；无客户端 15 秒后暂停（冻结），新 HTTP 请求/WS 客户端恢复；浏览器静态 4 秒仅 8 次 `/status`、0 次 `/frame.jpg`，变化后产生 `/frame.jpg` 请求。详见 `docs/DEVICE_TEST_CHECKLIST.md` 第 9 节与 `docs/PHASE3_ACCEPTANCE.md`。
+
+---
+
+## 12. 悬浮层触摸绘制（Phase 3-2 子批次 1）
+
+> 目标：把 Android 全屏悬浮批注层从“观看模式”（只读渲染）升级为“读 + 写”：用户可在悬浮层直接绘制（画笔/矩形/箭头/橡皮 + 撤销 + 清空 + 线宽），提交走与 WS 客户端相同的内部路径（StrokeStore + 广播），与浏览器端语义完全一致。协议无新增消息，只补充 `protocol/PROTOCOL.md` 5.6 / 5.9 的说明。
+
+### 12.1 五个技术选型（T1–T5）
+
+| 编号 | 选择 | 理由 |
+| --- | --- | --- |
+| T1 工具栏窗口 | **(a) 独立小 `WindowManager` 窗口**，贴屏幕右下角 | 用户可在任意 App 上切换绘制模式；不与主悬浮层 `FLAG_NOT_TOUCHABLE` 冲突；无需在 View 内判断点击区域；工具栏隐藏/移除独立控制 |
+| T2 工具栏内容 | 第一行：编辑/完成 + 画笔/矩形/箭头/橡皮；第二行：2/4/8 + 撤销/清空（每键 52dp × 44dp） | 满足最小 44dp 触摸目标；两行 5 键在 360dp 窄屏可完整显示；文案与浏览器工具一致 |
+| T3 本地提交 / clientId | `AirBoardServer` 新增 `submitLocalDrawStart/Move/End/Undo/Clear`，`KtorAirBoardServer` 复用 `store` + `stateMutex` + `broadcastLocked`；clientId 固定 `android-overlay` | 不经过 WS 解包，与浏览器标注走同一状态机与广播；controller 用单消费者 `Channel` 顺序执行，保证 start→move→end 不乱序；固定 ID 满足协议规则且不在 `clients` 表中，不触发 `SUPERSEDED` |
+| T4 渲染策略 | **(a) 始终从 StrokeStore 快照渲染**（无本地乐观图层） | 提交写入 `StrokeStore` 后 `StateFlow` 更新触发悬浮层重绘（30fps 节流），延迟仅数十毫秒；避免本地/广播去重复杂度；与方案 A 下浏览器“先本地后画面”的体验一致 |
+| T5 `permission_update` 语义 | 仅作用于 WS 客户端（浏览器）；发起端本地绘制不受限 | 发起端是共享发起方，开关“允许浏览器标注”用于约束浏览器；已在 `PROTOCOL.md` 5.6 / 5.9 补充说明 |
+
+### 12.2 模式切换（观看 ↔ 绘制）
+
+- 状态机：`commonMain/host/FloatingOverlayDraw.kt` 的 `FloatingOverlayMode` / `FloatingOverlayDrawState`（`mode`、`tool`、`lineWidth`，纯函数 `toggleMode / enterDrawing / exitDrawing / selectTool / selectLineWidth`，desktopTest 覆盖）；
+- 用户主动原则：默认 `VIEWING`；**只有用户点击工具栏“编辑”**才进入 `DRAWING`，点击“完成”恢复 `VIEWING`；隐藏、关闭、停止共享、权限收回时自动退出并清理；
+- 切换不重建窗口：`AndroidFloatingOverlay.setDrawingMode()` 只更新 `WindowManager.LayoutParams.flags` 并 `updateViewLayout`：
+  - 观看模式：`floatingOverlayWindowFlags(api, drawing=false)` → `notTouchable=true` → `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | ...`（触摸穿透）；
+  - 绘制模式：`drawing=true` → `notTouchable=false` → 移除 `FLAG_NOT_TOUCHABLE`（拦截触摸），仍保留 `FLAG_NOT_FOCUSABLE`（不抢焦点、不拦截返回/主页键）；
+  - 两种模式均 `secure=false`（方案 A，不使用 `FLAG_SECURE`）；
+- 退出绘制模式时，`BoardOverlayView.finishActiveGesture()` 以最后采样点发送 `draw_end` 收尾，避免悬挂未完成笔画。
+
+### 12.3 工具栏窗口设计（T1-a / T2）
+
+- 位置与尺寸：独立 `TYPE_APPLICATION_OVERLAY` 窗口，`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`（**不带 `FLAG_NOT_TOUCHABLE`**），`Gravity.TOP or Gravity.START`，按 `WindowManager.currentWindowMetrics`（API 30+）/ `DisplayMetrics`（旧版）计算 `x = 屏宽 - 宽 - 12dp`、`y = 屏高 - 高 - 72dp`，固定在右下角；内容约 292dp × 108dp；
+- 内容视图：`androidMain/overlay/OverlayToolbarView.kt` 纯 Android View 构建（不引入 Compose/新依赖）；面板 `#0E1014` 90% alpha、描边 `#2A2F3A`、圆角 14dp；按钮 `#1F232C` 底、`#F5F7FA` 文字；选中工具/线宽 `accentSoft` 底 + `#FF6B35` 文字；“完成”为实心 `#FF6B35` + `#1A0F0A` 文字；“编辑”为 `accent` 文字提示可进入绘制；
+- 交互：工具栏点击由工具栏窗口先接收，不会传给 `BoardOverlayView`；面板空白区域 `isClickable=true` 消费触摸，避免缝隙穿透到画布；`FLAG_NOT_TOUCH_MODAL` 保证工具栏外部触摸仍落到主悬浮层（绘制模式）或下层应用（观看模式）；
+- 工具栏生命周期：`show()` 时附加；`setHidden(true)` 时移除，`setHidden(false)` 时重新附加并刷新状态（**避免“看到工具栏但看不到标注”**）；`hide()` / `onSharingStopped()` / 权限收回时一并移除；旋转时 `onDisplayChanged()` 用新显示区尺寸重算位置；
+- 展示状态 `render(state)` 由 `AndroidFloatingOverlay` 在模式/工具/线宽变化后调用；视图规范见 `docs/UI_DESIGN.md` 2.6；
+- **已知副作用（方案 A）**：工具栏位于独立悬浮窗且不使用 `FLAG_SECURE`，因此**会被采集进 `/frame.jpg`，浏览器端能看到工具栏本身**；这是方案 A 的已知表现，与标注二次渲染一致，不单独做排除。
+
+### 12.4 触摸事件 → 本地提交路径
+
+```text
+BoardOverlayView.onTouchEvent (绘制模式)
+  → normalizeOverlayPoint(x, y, w, h)   // 归一化并裁剪到 [0,1]
+  → shouldAppendOverlayPoint(last, next) // 最小距离 0.0015，与浏览器一致
+  → OverlayStrokeListener.onStrokeStart/Move/End
+  → AndroidFloatingOverlay.strokeListener
+  → AirBoardController.submitLocalDrawStart/Move/End/Undo/Clear
+  → 单消费者 Channel（顺序执行，仅 server Running 时）
+  → KtorAirBoardServer.submitLocalDrawStart/Move/End/Undo/Clear
+  → StrokeStore → _strokes.value = snapshot()（本端悬浮层/首页预览重绘）
+                 → broadcastLocked(draw_relay / undo_ack / clear_ack)（全部 WS 客户端）
+```
+
+- 触摸细节：`ACTION_DOWN` 起笔、`ACTION_MOVE` 批量处理历史采样 + 当前点、`ACTION_UP/POINTER_UP` 以终点结束、`ACTION_CANCEL` 以最后点结束；只跟踪第一个 pointer（多指忽略其他 pointer）；坐标经 `normalizeOverlayPoint` 裁剪到 `[0,1]`（与 `StrokeStore.clampedOrNull` 一致）；
+- 工具语义复用 `BoardStrokeRenderer.plan`（pen 自由折线/单点圆点、rect 两点对角线描边矩形、arrow 主线 + 30° 双翼、eraser 仅擦标注层 `PorterDuff.Mode.CLEAR + saveLayer`），单点/最小尺寸/箭头翼长规则与浏览器一致；
+- 线宽档位 `2/4/8` 由 `AppConfig.isValidLineWidth` 约束，工具栏非法值忽略；
+- 单点/点击：DOWN 发送 `draw_start`，UP 无位移时以同一点发送 `draw_end`，与浏览器 pointerdown/pointerup 行为一致；
+- 撤销：`submitLocalUndo()` 删除 `clientId = android-overlay` 最近一条已完成笔画，不影响浏览器笔画与进行中笔画；清空：`submitLocalClear()` 清空全部（不可撤销），与浏览器 `clear_all` 一致；
+- 本地提交命令在 `AirBoardController` 中通过 `Channel(UNLIMITED)` + 单消费者协程串行执行，避免 `Dispatchers.Default` 上多次 `launch` 乱序；服务非 `Running` 时丢弃并重置 `activeLocalStrokeId`。
+
+### 12.5 clientId 与身份隔离
+
+- `AppConfig.LOCAL_OVERLAY_CLIENT_ID = "android-overlay"`、`LOCAL_OVERLAY_STROKE_PREFIX = "android-overlay-"`（`strokeId` 形如 `android-overlay-1`，均满足协议 `^[A-Za-z0-9_-]{8,64}$`）；
+- 本地提交不创建 `ClientConnection`，不进入 `clients` 表，不参与 `clientCount`、`state_snapshot.clients` 与 `SUPERSEDED` 顶替机制；
+- `KtorAirBoardServer` 在 WS `hello` 阶段对 `hello.clientId == "android-overlay"` 的请求改为分配随机 `c-xxxxxxxx`，防止浏览器冒用本地身份或越权撤销本地笔画；
+- 广播 `draw_relay` / `undo_ack`（`clientId`）/ `clear_ack`（`by`）均携带 `android-overlay`；浏览器按普通标注渲染；浏览器 `undo` 只撤销自己（当前 WS clientId）的笔画，因此不能撤销本地笔画，符合协议 5.4；
+- `PlaceholderAirBoardServer` 同步实现空操作，保持接口形状可测。
+
+### 12.6 渲染策略与生命周期边界
+
+- T4-a：悬浮层始终渲染 `AirBoardServer.strokes` 快照（30fps 节流），**不做本地乐观图层**；本地提交后快照 revision 更新即触发悬浮层与首页“标注预览”重绘；浏览器端通过 `draw_relay` 立即本地渲染，随后 `/frame.jpg` 中也会出现该笔画（方案 A 二次渲染，已知）；
+- 关闭/隐藏/停止共享：`detachInternal()` 先 `finishActiveGesture()` 收尾、取消订阅、移除工具栏与主窗口并重置 `drawState`；`setHidden(true)` 会退出绘制模式并移除工具栏；
+- 旋转：`ScreenCaptureService.onConfigurationChanged` → `AndroidFloatingOverlay.onDisplayChanged()` 重新应用 flags/布局并 `updateToolbarPosition()`；绘制模式保持、工具栏贴新屏幕右下角；归一化坐标自动适配新方向；
+- **配套修复（Android 14+ 旋转采集）**：验证旋转时发现既有 `ScreenCapture.android.kt` 的 `resizeInternal()` 在同一 `MediaProjection` token 上再次调用 `createVirtualDisplay`，Android 15 报 `Reusing token` 并直接停止投影（共享被系统结束、悬浮层随之移除）。子批次 1 改为复用原 `VirtualDisplay`：`display.resize(w,h,density)` + `display.surface = newReader.surface`，旋转后共享保持、帧尺寸正常切换（见 `docs/PHASE3_ACCEPTANCE.md` 第 8 节）；
+- 无客户端暂停 / 变化检测等 Phase 3-2 帧管线行为不受影响。
+
+### 12.7 与浏览器语义一致性
+
+| 语义 | 浏览器（`web/www/index.html`） | Android 悬浮层 |
+| --- | --- | --- |
+| 坐标 | 归一化 `[0,1]`、`clamp01` | `normalizeOverlayPoint` 归一化并 `coerceIn(0,1)` |
+| 最小采样距离 | `CONFIG.minPointDistance = 0.0015` | `AppConfig.MIN_POINT_DISTANCE = 0.0015f` |
+| 工具 | `pen / rect / arrow / eraser` | 相同 `Tool` 枚举与标签 |
+| 线宽 | `2 / 4 / 8` | 相同三档；非法值忽略 |
+| 形状语义 | rect 两点对角线、arrow 30° 双翼、eraser 只擦标注层 | 复用 `BoardStrokeRenderer.plan` |
+| 撤销 | 只撤销自己最近一条已完成笔画 | `clientId = android-overlay` 的已完成笔画 |
+| 清空 | 清空全部、不可撤销 | `clear_all` 同等语义 |
+| 权限开关 | `allowAnnotation=false` 时只读 | 不受限（发起端） |
+| 同步 | `draw_relay / undo_ack / clear_ack` | 同一广播消息，无协议扩展 |
+
+### 12.8 测试与验证要点
+
+- 新增单测 9 项（总计 92 项）：`OverlayDrawTest`（模式切换、工具/线宽、坐标归一化与裁剪、最小采样距离、绘制模式窗口标志）、`OverlayLocalSubmitTest`（本地提交更新状态机并向 WS 广播、本地撤销只删自己的笔画、清空广播、hello 不能冒用本地 clientId）；
+- 模拟器（MuMu Android 15）与真机（HUAWEI Android 9）验证：工具栏显示、编辑/完成模式切换标志、画笔/矩形/箭头/橡皮、撤销/清空同步浏览器 canvas、`/frame.jpg` 含标注、隐藏时工具栏一并移除、旋转后绘制模式保持与工具栏重定位、`logcat` 0 次 `FATAL EXCEPTION`。详见 `docs/PHASE3_ACCEPTANCE.md` 第 8 节与 `docs/DEVICE_TEST_CHECKLIST.md` 第 10 节。

@@ -195,3 +195,64 @@
   - WS 模拟浏览器绘制矩形 0.2–0.8 × 0.3–0.7、线宽 4 后：屏幕截图中悬浮层显示橙色矩形（`s05_android9_overlay_rect.png`），`/frame.jpg` 同步含该矩形（`frameSeq` 15→17，`frame_android9_rect.jpg`）；`logcat` 0 次 `FATAL EXCEPTION`。
 - 文档同步：`ARCHITECTURE.md` 2.2/10.1/10.2/10.3/10.5/10.7、`DEVICE_TEST_CHECKLIST.md` 第 8 节（8.1 通用、8.2 改为 Android 8–9 恢复支持复验）与第 9 节、`UI_DESIGN.md` 2.5、`README.md` 4.1/权限表/路线图/文档索引、`WEB_DEDUP_DESIGN.md` 状态说明。
 - 证据目录：`composeApp/build/verify_p32_sub0/`。
+
+---
+
+## 8. Phase 3-2 子批次 1：悬浮层触摸绘制 + 模式切换 + 回传（2026-12-17）
+
+### 8.1 目标与范围
+
+- 把 Android 悬浮批注层从“观看模式”升级为“读 + 写”：用户可在悬浮层直接绘制并回传给浏览器；
+- 约束：不执行 git / 打包；不引入新依赖；不修改 `web/www/index.html`；不改变既有 WS 协议消息/字段（仅补充协议说明 5.9 节）；进入/退出绘制模式必须由用户显式操作；绘制模式不拦截返回键/主页键；
+- 平台差异隔离：纯逻辑与窗口策略放 `commonMain`（`FloatingOverlayDraw.kt`、`FloatingOverlayUi.kt`），触摸与视图、工具栏窗口放 `androidMain`，commonMain 不出现 `if (isAndroid)`。
+
+### 8.2 技术选型（T1–T5）
+
+| 编号 | 选项 | 决策 | 理由 |
+| --- | --- | --- | --- |
+| T1 | 工具栏窗口方案 | **(a) 独立小 `WindowManager` 窗口** | 贴右下角、`TYPE_APPLICATION_OVERLAY + FLAG_NOT_FOCUSABLE + FLAG_NOT_TOUCH_MODAL + FLAG_LAYOUT_NO_LIMITS`；用户在任何 App 上都能切换模式；与主悬浮层 `FLAG_NOT_TOUCHABLE` 解耦，绘制模式下点击工具栏不会穿透到下层 App 也不传入 `BoardOverlayView`；生命周期（附加/移除/重定位）在 `AndroidFloatingOverlay` 内集中管理，复杂度可控 |
+| T2 | 工具栏内容（最小集） | 两行：模式键（编辑/完成）+ 4 工具（画笔/矩形/箭头/橡皮）；2 / 4 / 8 线宽 + 撤销 + 清空 | 遵循 `UI_DESIGN.md` 令牌（`#0E1014` 90% 透明面板、`#FF6B35` 强调色、圆角 14dp），按钮 52×44dp（满足 ≥44px 触摸目标）；**已知副作用：工具栏是独立悬浮窗口，会被采入 `/frame.jpg`，浏览器端能看到工具栏，这是方案 A 的已知表现** |
+| T3 | 本地提交入口与 clientId | `AirBoardController` 新增 `submitLocalDrawStart / Move / End / Undo / Clear`，经 `Channel` 单消费者协程串行调用 `AirBoardServer` 新方法；固定 `clientId = "android-overlay"`，`strokeId = "android-overlay-<序号>"` | 原先 controller 无本地客户端入口；新入口与 WS 路径共用 `StrokeStore` 状态机与广播（`draw_relay / undo_ack / clear_ack`），不经 WS 解包；`android-overlay` 不参与 WS 会话分配，不会触发 `SUPERSEDED`；浏览器 `hello` 声明该 ID 会被重新分配随机 `c-xxxxxxxx` 防冒用；撤销只删自己最近一条已完成笔画 |
+| T4 | 渲染策略 | **(a) 始终从 `StrokeStore` 渲染** | 悬浮层订阅 `controller.strokes`（30fps 节流），提交后由 `StrokeStore` 快照触发重绘；几十毫秒延迟可接受（浏览器方案 A 二次渲染约 250ms），避免乐观渲染的本地/广播去重复杂度 |
+| T5 | `permission_update` 语义 | **仅作用于 WS 客户端（浏览器）；发起端本地绘制不受限** | 发起端即共享源，本地绘制是用户主动操作，不应被“禁止浏览器标注”误伤；已在 `PROTOCOL.md` 5.6 节补说明并新增 5.9 节“发起端本地提交” |
+
+### 8.3 实现要点
+
+- **模式切换**（`AndroidFloatingOverlay.setDrawingMode`）：不重建窗口，仅更新 `WindowManager.LayoutParams.flags` + `updateViewLayout`；观看模式 `NOT_TOUCHABLE`，绘制模式移除 `NOT_TOUCHABLE`，`FLAG_NOT_FOCUSABLE` 始终保留（不抢焦点、不拦截返回/主页）；窗口 flags 由 commonMain `floatingOverlayWindowFlags(apiLevel, drawing)` 纯函数决定；
+- **触摸 → 笔画**（`BoardOverlayView.onTouchEvent`）：仅绘制模式处理；只跟踪首个 pointer（多指忽略）；`ACTION_DOWN` 归一化并 `onStrokeStart(point, tool, lineWidth)`，`ACTION_MOVE` 遍历 `event.historySize` 历史采样 + 当前点，经 `shouldAppendOverlayPoint`（最小距离 `AppConfig.MIN_POINT_DISTANCE = 0.0015`，与浏览器一致）过滤微小移动，`ACTION_UP / ACTION_POINTER_UP / ACTION_CANCEL` 结束笔画；坐标经 `normalizeOverlayPoint` 裁剪到 `[0,1]`；几何规划复用 `BoardStrokeRenderer.plan`（单点圆点、矩形最小尺寸、箭头翼长与浏览器一致）；
+- **工具栏交互**（`OverlayToolbarView`）：模式键“编辑/完成”高亮切换；工具/线宽选中态 `COLOR_ACCENT_SOFT + COLOR_ACCENT`；撤销调 `submitLocalUndo()`，清空先 `finishActiveGesture()` 再 `submitLocalClear()`；面板空白区域消费触摸；
+- **本地提交串行**：controller 用 `Channel.UNLIMITED` + 单消费者协程，仅在 `ServerState.Running` 时提交；server 侧在 `stateMutex` 内调用 `store` 并广播；undo 无对象时不广播；
+- **生命周期**：关闭/停止共享时退出绘制模式、结束未完成手势、分离工具栏；隐藏悬浮层时工具栏一并移除、恢复时重新附加；旋转时绘制模式保持、按新屏幕尺寸重定位工具栏；
+- **Android 14+ 旋转采集修复**（`ScreenCapture.android.kt`）：原 `resizeInternal()` 在同一 MediaProjection token 上再次 `createVirtualDisplay` 被系统拒绝（`Reusing token: Throw exception due to invalid projection`）并停止整个投影；改为复用现有 `VirtualDisplay`：`existingDisplay.resize(w, h, densityDpi)` + `existingDisplay.surface = newReader.surface`，再替换 reader 并关闭旧 reader。
+
+### 8.4 自动化验证
+
+| 项目 | 结果 |
+| --- | --- |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **BUILD SUCCESSFUL，92 项全通过**（原 83 + 新增 9：`OverlayDrawTest` 5 项、`OverlayLocalSubmitTest` 4 项） |
+| `AIRBOARD_RUN_REGRESSION=1` 回归 | 92 项通过，输出 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项` |
+| `:composeApp:assembleDebug --offline` | **BUILD SUCCESSFUL**（含旋转修复重建 11,667,307 字节） |
+| 新增单测覆盖 | 模式切换状态机、工具/线宽纯函数、归一化坐标裁剪、最小点距过滤、窗口 flags 绘制模式移除 `NOT_TOUCHABLE`、本地笔画写 store + 广播 WS、本地撤销只删自己、本地清空 + `clear_ack`、浏览器 hello 不能冒用 `android-overlay` |
+
+### 8.5 Android 15 模拟器验证（MuMu，`192.168.31.57:5555`，API 35，900×1600，新版 APK）
+
+- **窗口状态**：观看模式主悬浮层 `fl=NOT_FOCUSABLE NOT_TOUCHABLE LAYOUT_IN_SCREEN LAYOUT_NO_LIMITS HARDWARE_ACCELERATED`，工具栏窗口 `(280,1234)(595x221) fl=NOT_FOCUSABLE NOT_TOUCH_MODAL LAYOUT_IN_SCREEN LAYOUT_NO_LIMITS HARDWARE_ACCELERATED`，均为 `TYPE_APPLICATION_OVERLAY`、无 `SECURE`；点“编辑”后主悬浮层 flags 移除 `NOT_TOUCHABLE`；
+- **四工具 + 广播**：WS 观察日志（`ws_observer.log`）确认画笔 `draw_relay start (android-overlay-1, tool=pen, lineWidth=4)` → 多次 move → end（rev 33）；矩形 `android-overlay-2 (rect)`、箭头 `android-overlay-3 (arrow)`、橡皮 `android-overlay-4 (eraser)` 工具字段正确；截图 `m03`–`m06` 显示四工具渲染正常；`status` 显示 `frameSeq` 更新且 `frame_pen.jpg` 含该笔画；
+- **撤销 / 清空**：`undo_ack {removedStrokeId: "android-overlay-4", clientId: "android-overlay", revision: 128}`，橡皮笔画从悬浮层移除（`m07`）；`clear_ack {by: "android-overlay", revision: 129}`，全部清空（`m08`）；
+- **浏览器端同步（无头 Chrome 真实页面 + CDP）**：`web_canvas_result.json` 中 canvas 橙色像素 基线 1741 → 本地画笔后 5042 → 本地撤销后 1741 → 再画 4192 → 本地清空后 0；截图 `b02` 可见浏览器页面中本地笔画与工具栏（方案 A 二次渲染）；
+- **模式退出 / 触摸穿透**：点“完成”后主悬浮层恢复 `NOT_TOUCHABLE`；观看模式下点击下层首页开关成功触发“已隐藏”，工具栏一并消失，再次点击开关后恢复；
+- **隐藏 / 恢复联动**：隐藏时两个窗口均不可见（`OVERLAY_WINDOWS=False`、主窗口 `vis=GONE`），恢复后两窗口 `VISIBLE` 且工具栏回原位；
+- **旋转**：修复前 `user_rotation 1` 会因 `Reusing token` 停止投影；修复后横屏 `sharing=true`、`frameWidth=960, frameHeight=540`，绘制模式保持，工具栏重定位 `(980,534)(595x221)`；横屏绘制笔画显示正常；转回竖屏工具栏回 `(280,1234)(595x221)`，标注按归一化坐标适配；
+- **稳定性**：`logcat` 0 次 `FATAL EXCEPTION`。
+
+### 8.6 Android 9 真机验证（HUAWEI HWI-AL00，Android 9 / API 28，1080×2160，新版 APK）
+
+- 开启悬浮层：工具栏 `(156,1614)(887x329)`、主悬浮层 `fl=NOT_FOCUSABLE NOT_TOUCHABLE ...` 均 `TYPE_APPLICATION_OVERLAY` 无 `SECURE`（`h01_android9_viewing.png`）；
+- 点“编辑”（258,1704）后主悬浮层移除 `NOT_TOUCHABLE`；画笔滑动（250,700→800,1050）后截屏可见橙色笔画与高亮“完成/画笔”（`h02_android9_pen_stroke.png`）；`/frame.jpg`（`frame_huawei_pen2.jpg`，43,258B，`frameSeq=10`）含该笔画与工具栏；
+- 点“完成”退出绘制模式，flags 恢复含 `NOT_TOUCHABLE`（`window_huawei_viewing2.txt`）；`logcat` 0 次 `FATAL EXCEPTION`；未发现 Android 9 兼容问题。
+
+### 8.7 证据与文档
+
+- 证据目录：`composeApp/build/verify_p32_sub1/`（窗口 dumpsys、UI dump、截图、WS 观察日志、`/frame.jpg`、无头 Chrome canvas 校验结果、Android 9 证据）；
+- 文档同步：`protocol/PROTOCOL.md`（5.6 补 bullet + 新增 5.9 节，无消息/字段变更）、`docs/ARCHITECTURE.md`（10.2 触摸/焦点行 + 新增第 12 节）、`docs/UI_DESIGN.md`（2.5 文案 + 新增 2.6 工具栏规范）、`docs/DEVICE_TEST_CHECKLIST.md`（第 8 节前置 + 第 9 节单测数 + 新增第 10 节 16 项验收）、`README.md`（4.1 / 权限表 / 路线图 / 文档索引）；
+- 已知副作用：工具栏为独立悬浮窗口会被采入 `/frame.jpg`（方案 A 已知表现）；`FLAG_NOT_FOCUSABLE` 在部分系统上会使悬浮窗 alpha 被限制为 0.8（MuMu Android 15 观察到，不影响功能）。

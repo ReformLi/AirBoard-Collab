@@ -25,12 +25,14 @@ import com.hpu.airboard.protocol.ErrorCode
 import com.hpu.airboard.protocol.ErrorMessage
 import com.hpu.airboard.protocol.HelloMessage
 import com.hpu.airboard.protocol.PermissionUpdateMessage
+import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.ProtocolMessage
 import com.hpu.airboard.protocol.ServerMessage
 import com.hpu.airboard.protocol.ServerStatus
 import com.hpu.airboard.protocol.SessionInfo
 import com.hpu.airboard.protocol.StateSnapshotMessage
 import com.hpu.airboard.protocol.StatusJson
+import com.hpu.airboard.protocol.Tool
 import com.hpu.airboard.protocol.UndoAckMessage
 import com.hpu.airboard.protocol.UndoMessage
 import com.hpu.airboard.protocol.decodeMessage
@@ -449,7 +451,10 @@ class KtorAirBoardServer(
                 }
                 is AuthOutcome.Success -> {
                     val hello = auth.hello
-                    val pendingClientId = hello.clientId?.takeIf { isValidClientId(it) } ?: generateClientId()
+                    // 保留本地悬浮层固定 clientId：浏览器在 hello 中声明该 ID 时重新分配随机 ID，避免顶替/越权撤销本地笔画
+                    val pendingClientId = hello.clientId
+                        ?.takeIf { isValidClientId(it) && it != AppConfig.LOCAL_OVERLAY_CLIENT_ID }
+                        ?: generateClientId()
                     val name = hello.name?.trim()?.take(AppConfig.MAX_CLIENT_NAME_LENGTH)
                         ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLIENT_NAME
                     val newConnection = ClientConnection(pendingClientId, name, outgoing)
@@ -749,6 +754,100 @@ class KtorAirBoardServer(
             val result = store.clearAll()
             _strokes.value = store.snapshot()
             val ack = ClearAckMessage(by = conn.clientId, revision = result.revision)
+            broadcastLocked(encodeMessage(ack), excludeClientId = null)
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 发起端本地提交（Android 悬浮批注层）：与 WS 路径共用 StrokeStore + 广播，clientId 固定
+    // ------------------------------------------------------------------------
+
+    override suspend fun submitLocalDrawStart(strokeId: String, tool: Tool, lineWidth: Int, point: Point) {
+        stateMutex.withLock {
+            when (val result = store.startStroke(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, tool, lineWidth, point)) {
+                is StartStrokeResult.Started -> {
+                    val stroke = result.stroke
+                    _strokes.value = store.snapshot()
+                    val relay = DrawRelayMessage(
+                        event = DrawEvent.START,
+                        strokeId = stroke.strokeId,
+                        clientId = stroke.clientId,
+                        point = stroke.points.first(),
+                        revision = result.revision,
+                        tool = stroke.tool,
+                        lineWidth = stroke.lineWidth,
+                    )
+                    // 本地提交没有对应的 WS 连接，向全部已认证客户端广播（等价 excludeClientId = null）
+                    broadcastLocked(encodeMessage(relay), excludeClientId = null)
+                }
+                // 幂等 / 冲突 / 上限 / 非法参数：本地无 WS 接收方，忽略即可（结果不影响本地渲染）
+                else -> Unit
+            }
+        }
+    }
+
+    override suspend fun submitLocalDrawMove(strokeId: String, point: Point) {
+        stateMutex.withLock {
+            when (val result = store.appendPoint(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, point)) {
+                is AppendPointResult.Appended -> {
+                    val stroke = result.stroke
+                    _strokes.value = store.snapshot()
+                    val relay = DrawRelayMessage(
+                        event = DrawEvent.MOVE,
+                        strokeId = stroke.strokeId,
+                        clientId = stroke.clientId,
+                        point = stroke.points.last(),
+                        revision = result.revision,
+                    )
+                    broadcastLocked(encodeMessage(relay), excludeClientId = null)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    override suspend fun submitLocalDrawEnd(strokeId: String, point: Point) {
+        stateMutex.withLock {
+            when (val result = store.finishStroke(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, point)) {
+                is FinishStrokeResult.Finished -> {
+                    val stroke = result.stroke
+                    _strokes.value = store.snapshot()
+                    val relay = DrawRelayMessage(
+                        event = DrawEvent.END,
+                        strokeId = stroke.strokeId,
+                        clientId = stroke.clientId,
+                        point = stroke.points.last(),
+                        revision = result.revision,
+                    )
+                    broadcastLocked(encodeMessage(relay), excludeClientId = null)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    override suspend fun submitLocalUndo() {
+        stateMutex.withLock {
+            when (val result = store.undo(AppConfig.LOCAL_OVERLAY_CLIENT_ID, null)) {
+                is UndoResult.Undone -> {
+                    _strokes.value = store.snapshot()
+                    val ack = UndoAckMessage(
+                        removedStrokeId = result.removedStrokeId,
+                        clientId = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
+                        revision = result.revision,
+                    )
+                    broadcastLocked(encodeMessage(ack), excludeClientId = null)
+                }
+                is UndoResult.Nothing -> Unit
+            }
+        }
+    }
+
+    override suspend fun submitLocalClear() {
+        stateMutex.withLock {
+            val result = store.clearAll()
+            _strokes.value = store.snapshot()
+            val ack = ClearAckMessage(by = AppConfig.LOCAL_OVERLAY_CLIENT_ID, revision = result.revision)
             broadcastLocked(encodeMessage(ack), excludeClientId = null)
         }
     }

@@ -247,32 +247,48 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
             if (width == screenWidth && height == screenHeight && virtualDisplay != null) return
             val captureHandler = handler ?: return
             try {
-                // 先创建新采集面，成功后再释放旧的，避免旋转过程中丢帧
+                // 先创建新采集面，成功后再替换，避免旋转过程中丢帧
                 val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
                 newReader.setOnImageAvailableListener({ r -> onImageAvailable(r) }, captureHandler)
-                val newDisplay = mp.createVirtualDisplay(
-                    VIRTUAL_DISPLAY_NAME,
-                    width,
-                    height,
-                    screenDensityDpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    newReader.surface,
-                    null,
-                    captureHandler,
-                )
-                if (newDisplay == null) {
-                    runCatching { newReader.close() }
-                    return
+                val existingDisplay = virtualDisplay
+                if (existingDisplay != null) {
+                    // 复用同一个 VirtualDisplay：Android 14+ 对同一 MediaProjection token 再次调用
+                    // createVirtualDisplay 会被系统判定 "Reusing token" 并直接停止整个投影
+                    // （旋转后共享被系统结束）；resize + setSurface 是旋转/尺寸变化的正确重建方式。
+                    try {
+                        existingDisplay.resize(width, height, screenDensityDpi)
+                        existingDisplay.surface = newReader.surface
+                    } catch (t: Throwable) {
+                        runCatching { newReader.close() }
+                        return
+                    }
+                    val oldReader = imageReader
+                    imageReader = newReader
+                    screenWidth = width
+                    screenHeight = height
+                    lastAcceptedMs = 0L
+                    runCatching { oldReader?.close() }
+                } else {
+                    val newDisplay = mp.createVirtualDisplay(
+                        VIRTUAL_DISPLAY_NAME,
+                        width,
+                        height,
+                        screenDensityDpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        newReader.surface,
+                        null,
+                        captureHandler,
+                    )
+                    if (newDisplay == null) {
+                        runCatching { newReader.close() }
+                        return
+                    }
+                    virtualDisplay = newDisplay
+                    imageReader = newReader
+                    screenWidth = width
+                    screenHeight = height
+                    lastAcceptedMs = 0L
                 }
-                val oldDisplay = virtualDisplay
-                val oldReader = imageReader
-                virtualDisplay = newDisplay
-                imageReader = newReader
-                screenWidth = width
-                screenHeight = height
-                lastAcceptedMs = 0L
-                runCatching { oldDisplay?.release() }
-                runCatching { oldReader?.close() }
             } catch (t: Throwable) {
                 // 旋转过程中的单次重建失败不终止采集：保留旧采集面继续工作
             }

@@ -12,12 +12,16 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import com.hpu.airboard.core.StrokeSnapshot
+import com.hpu.airboard.host.AirBoardController
 import com.hpu.airboard.host.FLOATING_OVERLAY_UNSUPPORTED_MESSAGE
+import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.FloatingOverlayWindowType
 import com.hpu.airboard.host.floatingOverlayWindowFlags
 import com.hpu.airboard.host.floatingOverlayWindowType
 import com.hpu.airboard.host.isFloatingOverlaySupported
+import com.hpu.airboard.protocol.Point
+import com.hpu.airboard.protocol.Tool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** 悬浮批注层的进程级 UI 状态（供首页入口卡片展示）。 */
 data class FloatingOverlayState(
@@ -49,30 +54,38 @@ data class FloatingOverlayState(
 /**
  * Android 全屏悬浮批注层控制器（进程级单例）。
  *
- * 窗口设计（Phase 3-1 观看模式）：
+ * 窗口设计（Phase 3-1 观看模式 + Phase 3-2 子批次 1 触摸绘制）：
  * - 类型：API 26+ `TYPE_APPLICATION_OVERLAY`，旧版本回退 `TYPE_PHONE`；
- * - 尺寸：`MATCH_PARENT × MATCH_PARENT`，覆盖整个显示区（含状态栏/导航栏/挖孔：`FLAG_LAYOUT_IN_SCREEN`、
+ * - 主窗口：`MATCH_PARENT × MATCH_PARENT`，覆盖整个显示区（含状态栏/导航栏/挖孔：`FLAG_LAYOUT_IN_SCREEN`、
  *   `FLAG_LAYOUT_NO_LIMITS`、`fitInsetsTypes = 0`、`layoutInDisplayCutoutMode`），完全透明（`PixelFormat.TRANSLUCENT`）；
- * - 交互：`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`，观看模式不拦截系统触摸，触摸穿透到底下的应用；
+ * - 交互（模式切换，不重建窗口，仅 `updateViewLayout` 更新 `flags`）：
+ *   - 观看模式：`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`，触摸穿透到底下的应用；
+ *   - 绘制模式：保留 `FLAG_NOT_FOCUSABLE`（不抢焦点、不拦截返回/主页键），移除 `FLAG_NOT_TOUCHABLE` 拦截触摸；
+ *   - 模式只能由用户点击工具栏“编辑 / 完成”显式切换，不自动切换；
+ * - 工具栏（方案 T1-a）：独立小 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY`、`FLAG_NOT_FOCUSABLE |
+ *   FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），
+ *   贴屏幕右下角（宽约 292dp、高约 108dp），在任何 App 上都能看到并点击；工具栏内容见 [OverlayToolbarView]；
  * - 采集隔离（方案 A，已采用）：**不使用 `FLAG_SECURE`**。实测全屏 `FLAG_SECURE` 悬浮窗在 Android 9 真机与
  *   Android 15 模拟器上都会让 MediaProjection 采集整屏黑屏（`SurfaceFlinger: FB is protected`），
- *   因此接受悬浮层上的标注被采集进 `/frame.jpg`（浏览器端会出现与本地 canvas 重合的二次渲染）；
+ *   因此接受悬浮层上的标注**以及工具栏**被采集进 `/frame.jpg`（浏览器端会出现与本地 canvas 重合的二次渲染）；
  * - 版本支持（Phase 3-2 子批次 0 恢复）：Android 8.0（API 26，与 minSdk 一致）及以上均启用悬浮层；
  *   API 25 及以下仅保留安全拒绝兜底（minSdk 26 下不可达）；
- * - 隐藏兜底：用户可通过“隐藏悬浮层”开关把视图置为 `GONE`（不默认启用）。
+ * - 隐藏兜底：用户可通过“隐藏悬浮层”开关把主视图置为 `GONE` 并一并移除工具栏窗口（不默认启用）；
+ *   隐藏前自动退出绘制模式，避免不可见悬浮层继续拦截触摸。
  *
  * 生命周期：
  * - 仅由用户在共享中主动点击“开启悬浮批注层”时调用 [show]（不自动展示）；
  * - 窗口通过 [Context.getApplicationContext] 附加到 WindowManager，与 Activity 生命周期无关：
  *   应用退到后台 / Activity 销毁时悬浮层保留（共享继续）；
  * - 共享停止或系统结束投影时 `ScreenCaptureService.onDestroy` 调用 [onSharingStopped] 自动移除；
- * - 屏幕旋转 / 分辨率变化由 `ScreenCaptureService.onConfigurationChanged` 调用 [onDisplayChanged] 重新布局。
+ * - 屏幕旋转 / 分辨率变化由 `ScreenCaptureService.onConfigurationChanged` 调用 [onDisplayChanged] 重新布局并重定位工具栏。
  *
- * 渲染：收集 `AirBoardServer.strokes`（[StateFlow]，由 WS 广播驱动），整层重绘但按
- * [FloatingOverlayRefresh] 限流到 30fps，仅在主线程 `invalidate`；与采集线程（HandlerThread）和
- * 编码线程（Dispatchers.Default）无共享锁，互不竞争。
+ * 渲染（策略 T4-a：始终从 StrokeStore 快照渲染）：收集 `AirBoardServer.strokes`（[StateFlow]），
+ * 整层重绘但按 [FloatingOverlayRefresh] 限流到 30fps，仅在主线程 `invalidate`；本地提交经
+ * [AirBoardController.submitLocalDrawStart] 等入口写入 StrokeStore 并广播给 WS 客户端，快照更新触发重绘。
  *
- * 线程约束：本对象所有公开方法都必须在主线程调用（Activity.onResume、Compose 点击、Service 生命周期回调）。
+ * 线程约束：本对象所有公开方法都必须在主线程调用（Activity.onResume、Compose 点击、Service 生命周期回调、
+ * 悬浮层触摸与工具栏点击）。
  */
 object AndroidFloatingOverlay {
 
@@ -88,11 +101,63 @@ object AndroidFloatingOverlay {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var collectJob: Job? = null
 
+    // 工具栏窗口（方案 T1-a）
+    private var appContextRef: Context? = null
+    private var toolbarView: OverlayToolbarView? = null
+    private var toolbarParams: WindowManager.LayoutParams? = null
+
+    // 本地绘制
+    private var controllerRef: AirBoardController? = null
+    private var drawState: FloatingOverlayDrawState = FloatingOverlayDrawState()
+
     /** 悬浮层窗口当前是否已附加（供服务/调试判断）。 */
     val isAttached: Boolean get() = overlayView != null
 
+    /** 当前是否处于绘制模式（供调试/测试观察；仅进程内状态）。 */
+    val isDrawingMode: Boolean get() = drawState.isDrawing
+
     /** 当前系统版本是否支持悬浮批注层（Android 8.0 / API 26 及以上，与 minSdk 一致）。 */
     val isSupported: Boolean get() = isFloatingOverlaySupported(Build.VERSION.SDK_INT)
+
+    private val toolbarListener = object : OverlayToolbarView.Listener {
+        override fun onToggleMode() {
+            setDrawingMode(!drawState.isDrawing)
+        }
+
+        override fun onSelectTool(tool: Tool) {
+            updateDrawState(drawState.selectTool(tool))
+        }
+
+        override fun onSelectLineWidth(lineWidth: Int) {
+            updateDrawState(drawState.selectLineWidth(lineWidth))
+        }
+
+        override fun onUndo() {
+            // 与浏览器 undo 语义一致：只撤销自己（本地 clientId）最近一条已完成笔画，不影响进行中笔画
+            controllerRef?.submitLocalUndo()
+        }
+
+        override fun onClear() {
+            // 与浏览器 clear_all 语义一致：结束当前手势后清空全部标注
+            overlayView?.finishActiveGesture()
+            controllerRef?.submitLocalClear()
+        }
+    }
+
+    /** 悬浮层画布触摸回调 → 控制器本地提交入口。 */
+    private val strokeListener = object : OverlayStrokeListener {
+        override fun onStrokeStart(point: Point, tool: Tool, lineWidth: Int) {
+            controllerRef?.submitLocalDrawStart(tool, lineWidth, point)
+        }
+
+        override fun onStrokeMove(point: Point) {
+            controllerRef?.submitLocalDrawMove(point)
+        }
+
+        override fun onStrokeEnd(point: Point) {
+            controllerRef?.submitLocalDrawEnd(point)
+        }
+    }
 
     /**
      * 重新检查悬浮窗权限（`MainActivity.onResume` 与首页入口首次组合时调用）。
@@ -128,9 +193,10 @@ object AndroidFloatingOverlay {
      *
      * 未授权、系统不支持或 `addView` 失败时不抛异常：返回 false 并在 [FloatingOverlayState.message] 给出明确提示。
      * 已附加但处于“隐藏”状态时，等价于恢复显示。
+     * 成功时一并附加右下角工具栏窗口（工具栏附加失败不影响观看，仅无工具栏）。
      * API 25 及以下（minSdk 26 后不可达）安全拒绝并返回 false，不抛异常、不添加窗口。
      */
-    fun show(context: Context, strokes: StateFlow<StrokeSnapshot>): Boolean {
+    fun show(context: Context, controller: AirBoardController): Boolean {
         if (!isSupported) {
             _state.update {
                 it.copy(
@@ -164,7 +230,11 @@ object AndroidFloatingOverlay {
             }
             return false
         }
-        val view = BoardOverlayView(appContext)
+        drawState = FloatingOverlayDrawState()
+        val view = BoardOverlayView(appContext).apply {
+            setStrokeListener(strokeListener)
+            setDrawState(drawState)
+        }
         val params = buildLayoutParams()
         val added = runCatching { manager.addView(view, params) }
         if (added.isFailure) {
@@ -179,11 +249,30 @@ object AndroidFloatingOverlay {
         windowManager = manager
         overlayView = view
         layoutParams = params
-        startCollecting(strokes, view)
+        appContextRef = appContext
+        controllerRef = controller
+        startCollecting(controller.strokes, view)
+        attachToolbar()
         _state.update {
             it.copy(permissionGranted = granted, attached = true, hidden = false, message = null)
         }
         return true
+    }
+
+    /**
+     * 进入 / 退出绘制模式（仅由工具栏“编辑 / 完成”触发，或隐藏/关闭时自动退出）。
+     *
+     * 只更新主悬浮窗 `flags` + `updateViewLayout`，不重建窗口；退出时自动收尾进行中笔画并恢复触摸穿透。
+     */
+    fun setDrawingMode(drawing: Boolean) {
+        val view = overlayView ?: return
+        if (drawState.isDrawing == drawing) return
+        if (!drawing) {
+            view.finishActiveGesture()
+        }
+        drawState = if (drawing) drawState.enterDrawing() else drawState.exitDrawing()
+        applyDrawStateToViews()
+        applyOverlayTouchability()
     }
 
     /** 关闭悬浮批注层并移除窗口（用户点击“关闭悬浮批注层”或共享停止时调用）。幂等。 */
@@ -194,32 +283,43 @@ object AndroidFloatingOverlay {
 
     /**
      * 方案 C：隐藏 / 恢复悬浮层（保持窗口与监听，仅切换视图可见性；默认不隐藏）。
-     * 隐藏后悬浮层不绘制任何内容，屏幕上不显示标注。
+     * 隐藏时一并退出绘制模式并移除工具栏窗口；恢复时重新附加工具栏并刷新当前状态。
      */
     fun setHidden(hidden: Boolean) {
         if (!isSupported) return
         val view = overlayView ?: return
         if (_state.value.hidden == hidden) return
+        if (hidden) {
+            if (drawState.isDrawing) setDrawingMode(false)
+            detachToolbar()
+        }
         view.visibility = if (hidden) View.GONE else View.VISIBLE
+        if (!hidden) {
+            attachToolbar()
+            applyDrawStateToViews()
+        }
         _state.update { it.copy(hidden = hidden) }
     }
 
     /**
      * 屏幕旋转 / 分辨率变化时由 `ScreenCaptureService.onConfigurationChanged` 调用：
-     * 重新应用全屏布局参数并触发按新尺寸重绘（标注使用归一化坐标，自动适配新方向）。
+     * 重新应用全屏布局参数（含当前模式标志）并触发按新尺寸重绘（标注使用归一化坐标，自动适配新方向）；
+     * 同时按新显示区重新计算工具栏位置（保持绘制模式与工具栏状态）。
      */
     fun onDisplayChanged() {
         val manager = windowManager ?: return
         val view = overlayView ?: return
         val params = layoutParams ?: return
+        params.flags = buildFlags(drawState.isDrawing)
         runCatching { manager.updateViewLayout(view, params) }
         view.requestLayout()
         view.invalidate()
+        updateToolbarPosition()
     }
 
     /**
      * 停止共享（用户点“停止共享”/通知停止，或系统结束投影）时由 `ScreenCaptureService.onDestroy` 调用：
-     * 自动移除悬浮层并重置状态。
+     * 自动移除悬浮层与工具栏并重置状态。
      */
     fun onSharingStopped() {
         detachInternal()
@@ -235,14 +335,40 @@ object AndroidFloatingOverlay {
     // 内部实现
     // ------------------------------------------------------------------------
 
+    private fun updateDrawState(newState: FloatingOverlayDrawState) {
+        if (newState == drawState) return
+        drawState = newState
+        applyDrawStateToViews()
+    }
+
+    private fun applyDrawStateToViews() {
+        overlayView?.setDrawState(drawState)
+        toolbarView?.render(drawState)
+    }
+
+    /** 仅更新主悬浮窗的触摸标志（观看模式带 `FLAG_NOT_TOUCHABLE`，绘制模式移除）。 */
+    private fun applyOverlayTouchability() {
+        val manager = windowManager ?: return
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        params.flags = buildFlags(drawState.isDrawing)
+        runCatching { manager.updateViewLayout(view, params) }
+    }
+
     private fun detachInternal() {
+        // 收尾进行中笔画（若控制器仍在运行会补发 draw_end，避免悬挂未完成笔画）
+        overlayView?.finishActiveGesture()
         collectJob?.cancel()
         collectJob = null
+        detachToolbar()
         val view = overlayView
         val manager = windowManager
         overlayView = null
         windowManager = null
         layoutParams = null
+        appContextRef = null
+        controllerRef = null
+        drawState = FloatingOverlayDrawState()
         if (view != null && manager != null) {
             runCatching { manager.removeViewImmediate(view) }
         }
@@ -266,19 +392,108 @@ object AndroidFloatingOverlay {
         }
     }
 
-    private fun buildLayoutParams(): WindowManager.LayoutParams {
-        // 窗口类型：API 26+ 一律 TYPE_APPLICATION_OVERLAY（含 API 26/27；TYPE_PHONE 在 Android 8.0+
-        // 对 targetSdk ≥ 26 的应用会抛 BadTokenException）；仅 API < 26 回退 TYPE_PHONE（minSdk 26 下不可达）。
-        val type = when (floatingOverlayWindowType(Build.VERSION.SDK_INT)) {
-            FloatingOverlayWindowType.APPLICATION_OVERLAY -> WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    // ------------------------------------------------------------------------
+    // 工具栏窗口（方案 T1-a：独立小窗口，贴屏幕右下角）
+    // ------------------------------------------------------------------------
 
-            FloatingOverlayWindowType.PHONE -> {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
+    private fun attachToolbar() {
+        val manager = windowManager ?: return
+        val appContext = appContextRef ?: return
+        if (toolbarView != null) return
+        val toolbar = OverlayToolbarView(appContext).apply {
+            listener = toolbarListener
+            render(drawState)
+        }
+        toolbar.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val width = toolbar.measuredWidth.coerceAtLeast(1)
+        val height = toolbar.measuredHeight.coerceAtLeast(1)
+        val params = buildToolbarLayoutParams(manager, width, height)
+        val added = runCatching { manager.addView(toolbar, params) }
+        if (added.isFailure) {
+            // 工具栏附加失败不崩溃：悬浮层仍可作为观看模式使用
+            return
+        }
+        toolbarView = toolbar
+        toolbarParams = params
+    }
+
+    private fun detachToolbar() {
+        val view = toolbarView
+        val manager = windowManager
+        toolbarView = null
+        toolbarParams = null
+        if (view != null && manager != null) {
+            runCatching { manager.removeViewImmediate(view) }
+        }
+    }
+
+    private fun updateToolbarPosition() {
+        val manager = windowManager ?: return
+        val view = toolbarView ?: return
+        val params = toolbarParams ?: return
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        val margin = dp(TOOLBAR_MARGIN_DP)
+        val bottomMargin = dp(TOOLBAR_BOTTOM_MARGIN_DP)
+        params.x = (screenWidth - params.width - margin).coerceAtLeast(0)
+        params.y = (screenHeight - params.height - bottomMargin).coerceAtLeast(0)
+        runCatching { manager.updateViewLayout(view, params) }
+    }
+
+    private fun buildToolbarLayoutParams(manager: WindowManager, width: Int, height: Int): WindowManager.LayoutParams {
+        val type = resolveWindowType()
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        val margin = dp(TOOLBAR_MARGIN_DP)
+        val bottomMargin = dp(TOOLBAR_BOTTOM_MARGIN_DP)
+        return WindowManager.LayoutParams(width, height, type, flags, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenWidth - width - margin).coerceAtLeast(0)
+            y = (screenHeight - height - bottomMargin).coerceAtLeast(0)
+        }
+    }
+
+    private fun currentScreenSize(manager: WindowManager): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
             }
         }
-        // 方案 A：不使用 FLAG_SECURE（会整屏保护导致 MediaProjection 黑屏），其余标志不变
-        val policy = floatingOverlayWindowFlags(Build.VERSION.SDK_INT)
+        val metrics = appContextRef?.resources?.displayMetrics
+        return (metrics?.widthPixels ?: 0) to (metrics?.heightPixels ?: 0)
+    }
+
+    private fun dp(value: Int): Int =
+        (value * (appContextRef?.resources?.displayMetrics?.density ?: 1f) + 0.5f).roundToInt()
+
+    // ------------------------------------------------------------------------
+    // 窗口参数
+    // ------------------------------------------------------------------------
+
+    /**
+     * 悬浮层窗口类型：API 26+ 一律 `TYPE_APPLICATION_OVERLAY`（含 API 26/27；`TYPE_PHONE` 在 Android 8.0+
+     * 对 targetSdk ≥ 26 的应用会抛 `BadTokenException`）；仅 API < 26 回退 `TYPE_PHONE`（minSdk 26 下不可达）。
+     */
+    private fun resolveWindowType(): Int = when (floatingOverlayWindowType(Build.VERSION.SDK_INT)) {
+        FloatingOverlayWindowType.APPLICATION_OVERLAY -> WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
+        FloatingOverlayWindowType.PHONE -> {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    /** 根据当前模式构建主悬浮窗 flags：观看模式带 `FLAG_NOT_TOUCHABLE`，绘制模式移除；永不使用 `FLAG_SECURE`。 */
+    private fun buildFlags(drawing: Boolean): Int {
+        val policy = floatingOverlayWindowFlags(Build.VERSION.SDK_INT, drawing)
         var flags = 0
         if (policy.notFocusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         if (policy.notTouchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -286,6 +501,12 @@ object AndroidFloatingOverlay {
         if (policy.layoutNoLimits) flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (policy.hardwareAccelerated) flags = flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (policy.secure) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+        return flags
+    }
+
+    private fun buildLayoutParams(): WindowManager.LayoutParams {
+        val type = resolveWindowType()
+        val flags = buildFlags(drawState.isDrawing)
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -308,6 +529,9 @@ object AndroidFloatingOverlay {
             }
         }
     }
+
+    private const val TOOLBAR_MARGIN_DP: Int = 12
+    private const val TOOLBAR_BOTTOM_MARGIN_DP: Int = 72
 }
 
 /**

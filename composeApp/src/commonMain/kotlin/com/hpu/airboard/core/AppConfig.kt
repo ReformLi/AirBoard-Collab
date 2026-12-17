@@ -69,6 +69,17 @@ object AppConfig {
     const val WIDTH_REFERENCE_LONG_EDGE: Int = 960
     /** 橡皮擦有效直径相对 lineWidth 的倍数。 */
     const val ERASER_WIDTH_MULTIPLIER: Int = 2
+    /** 自由笔画最小采样距离（归一化坐标），浏览器与 Android 悬浮层一致（约 0.0015）。 */
+    const val MIN_POINT_DISTANCE: Float = 0.0015f
+
+    // ===== 悬浮层本地绘制（Phase 3-2 子批次 1） =====
+    /**
+     * 发起端（Android 悬浮层）本地绘制的固定 clientId（满足 `^[A-Za-z0-9_-]{8,64}$`）。
+     * 不占用任何 WebSocket 会话：服务端在 `hello` 中遇到浏览器声明该 ID 时会重新分配随机 clientId。
+     */
+    const val LOCAL_OVERLAY_CLIENT_ID: String = "android-overlay"
+    /** 悬浮层本地笔画 strokeId 前缀（完整形如 `android-overlay-1`，满足协议 strokeId 规则）。 */
+    const val LOCAL_OVERLAY_STROKE_PREFIX: String = "android-overlay-"
 
     // ===== WebSocket 自定义关闭码 =====
     const val WS_CLOSE_AUTH_FAILED: Int = 4001

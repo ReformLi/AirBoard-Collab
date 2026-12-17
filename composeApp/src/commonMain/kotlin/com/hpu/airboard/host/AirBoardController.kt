@@ -9,10 +9,13 @@ import com.hpu.airboard.capture.FrameEncoder
 import com.hpu.airboard.capture.PlatformImage
 import com.hpu.airboard.capture.ScreenCapture
 import com.hpu.airboard.capture.createFrameChangeDetector
+import com.hpu.airboard.core.AppConfig
 import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.platform.currentEpochMs
+import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.ServerStatus
 import com.hpu.airboard.protocol.SessionInfo
+import com.hpu.airboard.protocol.Tool
 import com.hpu.airboard.server.AirBoardServer
 import com.hpu.airboard.server.ServerConfig
 import com.hpu.airboard.server.ServerStartResult
@@ -20,6 +23,7 @@ import com.hpu.airboard.server.ServerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,9 +76,20 @@ class AirBoardController(
 
     private var pumpJob: Job? = null
 
+    /**
+     * 悬浮层本地绘制命令队列（单消费者顺序执行，保证 start → move → end / undo / clear 的顺序与触摸一致）。
+     * 只在主线程入队（悬浮层触摸与工具栏回调均在主线程）。
+     */
+    private val localOverlayCommands = Channel<LocalOverlayCommand>(Channel.UNLIMITED)
+    private var localOverlayStrokeSeq: Long = 0L
+    private var activeLocalStrokeId: String? = null
+
     init {
         scope.launch {
-            server.state.collect { state -> _ui.update { it.copy(serverState = state) } }
+            server.state.collect { state ->
+                _ui.update { it.copy(serverState = state) }
+                if (state !is ServerState.Running) activeLocalStrokeId = null
+            }
         }
         scope.launch {
             server.status.collect { status -> _ui.update { it.copy(status = status) } }
@@ -85,6 +100,81 @@ class AirBoardController(
                 handleCaptureStateChanged(state)
             }
         }
+        scope.launch {
+            for (command in localOverlayCommands) {
+                // 仅共享/服务运行中才提交；停止过程中残留命令直接丢弃（服务停止时已清空 StrokeStore）
+                if (server.state.value !is ServerState.Running) continue
+                when (command) {
+                    is LocalOverlayCommand.Start ->
+                        server.submitLocalDrawStart(command.strokeId, command.tool, command.lineWidth, command.point)
+                    is LocalOverlayCommand.Move -> server.submitLocalDrawMove(command.strokeId, command.point)
+                    is LocalOverlayCommand.End -> server.submitLocalDrawEnd(command.strokeId, command.point)
+                    LocalOverlayCommand.Undo -> server.submitLocalUndo()
+                    LocalOverlayCommand.Clear -> server.submitLocalClear()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 悬浮层本地提交入口（Phase 3-2 子批次 1）
+    // 走与 WS 客户端相同的内部路径（KtorAirBoardServer → StrokeStore → 广播），不经过 WS 解包；
+    // 归属 clientId 固定为 AppConfig.LOCAL_OVERLAY_CLIENT_ID；不受 allowAnnotation（仅限浏览器）影响。
+    // 必须在主线程调用（AndroidFloatingOverlay 的触摸回调与工具栏回调均在主线程）。
+    // ------------------------------------------------------------------------
+
+    /** 本地开始一条笔画；服务未运行时忽略。 */
+    fun submitLocalDrawStart(tool: Tool, lineWidth: Int, point: Point) {
+        if (server.state.value !is ServerState.Running) return
+        localOverlayStrokeSeq += 1
+        val strokeId = AppConfig.LOCAL_OVERLAY_STROKE_PREFIX + localOverlayStrokeSeq
+        activeLocalStrokeId = strokeId
+        localOverlayCommands.trySend(LocalOverlayCommand.Start(strokeId, tool, lineWidth, point))
+    }
+
+    /** 本地追加笔画采样点；无进行中本地笔画或服务未运行时忽略。 */
+    fun submitLocalDrawMove(point: Point) {
+        val strokeId = activeLocalStrokeId ?: return
+        if (server.state.value !is ServerState.Running) return
+        localOverlayCommands.trySend(LocalOverlayCommand.Move(strokeId, point))
+    }
+
+    /** 本地结束当前笔画；无进行中本地笔画或服务未运行时忽略。 */
+    fun submitLocalDrawEnd(point: Point) {
+        val strokeId = activeLocalStrokeId ?: return
+        activeLocalStrokeId = null
+        if (server.state.value !is ServerState.Running) return
+        localOverlayCommands.trySend(LocalOverlayCommand.End(strokeId, point))
+    }
+
+    /** 本地撤销自己（clientId = android-overlay）最近一条已完成笔画，与浏览器撤销语义一致。 */
+    fun submitLocalUndo() {
+        if (server.state.value !is ServerState.Running) return
+        localOverlayCommands.trySend(LocalOverlayCommand.Undo)
+    }
+
+    /** 本地清空全部标注（不可撤销），与浏览器 clear_all 语义一致。 */
+    fun submitLocalClear() {
+        activeLocalStrokeId = null
+        if (server.state.value !is ServerState.Running) return
+        localOverlayCommands.trySend(LocalOverlayCommand.Clear)
+    }
+
+    private sealed interface LocalOverlayCommand {
+        data class Start(
+            val strokeId: String,
+            val tool: Tool,
+            val lineWidth: Int,
+            val point: Point,
+        ) : LocalOverlayCommand
+
+        data class Move(val strokeId: String, val point: Point) : LocalOverlayCommand
+
+        data class End(val strokeId: String, val point: Point) : LocalOverlayCommand
+
+        data object Undo : LocalOverlayCommand
+
+        data object Clear : LocalOverlayCommand
     }
 
     /** 首页主按钮：开始共享。重复点击/进行中点击会被忽略。 */

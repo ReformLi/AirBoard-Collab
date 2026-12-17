@@ -64,11 +64,19 @@ internal data class FloatingOverlayWindowFlags(
     val secure: Boolean = false,
 )
 
-/** 计算指定 API 级别的悬浮层窗口标志策略；`secure` 在所有版本均为 false（方案 A）。 */
+/**
+ * 计算指定 API 级别的悬浮层窗口标志策略；`secure` 在所有版本均为 false（方案 A）。
+ *
+ * @param drawing 是否处于绘制模式（Phase 3-2 子批次 1）：观看模式保留 `notTouchable = true`
+ *   （触摸穿透），绘制模式 `notTouchable = false`（拦截触摸），其余标志不变。
+ */
 @Suppress("UNUSED_PARAMETER")
-internal fun floatingOverlayWindowFlags(apiLevel: Int): FloatingOverlayWindowFlags =
+internal fun floatingOverlayWindowFlags(
+    apiLevel: Int,
+    drawing: Boolean = false,
+): FloatingOverlayWindowFlags =
     // apiLevel 保留参数：历史上 API 29+ 曾启用 FLAG_SECURE，现统一关闭；保留签名便于后续按版本调整。
-    FloatingOverlayWindowFlags(secure = false)
+    FloatingOverlayWindowFlags(notTouchable = !drawing, secure = false)
 
 /** 低于最低支持版本（API < 26）时安全拒绝开启 / 显示请求的统一提示（不抛异常）。 */
 internal const val FLOATING_OVERLAY_UNSUPPORTED_MESSAGE: String =
@@ -160,7 +168,7 @@ internal fun floatingOverlayEntryUi(
     overlayAttached -> FloatingOverlayEntryUi(
         status = FloatingOverlayEntryStatus.ACTIVE,
         statusLabel = "显示中",
-        hint = "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
+        hint = "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“完成”恢复触摸穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
         primaryLabel = "关闭悬浮批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,
