@@ -96,7 +96,7 @@
 - **标注渲染**
   - 第一阶段：发起端应用内 Canvas 渲染浏览器回传的标注（已完成）；
   - 第二阶段：Android 全屏悬浮批注层 —— **Phase 3-1 已补全观看模式（Android 8.0 / API 26+ 全部支持；Phase 3-2 子批次 0 已恢复 Android 9 及以下支持）**（`SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 透明全屏悬浮层，观看模式 `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` 触摸穿透；**已移除 `FLAG_SECURE`（实测 Android 9 / Android 15 模拟器均整屏黑屏），采用方案 A：接受悬浮层标注被 `/frame.jpg` 采集并在浏览器端二次渲染（视觉验证与本地 canvas 重合、无明显重影）**；首页“悬浮批注层”卡片在用户手动授权后提供开启 / 关闭 / 隐藏开关，停止共享或系统结束投影时自动移除）；
-  - **Phase 3-2 子批次 1 已实现悬浮层触摸绘制 + 模式切换 + 回传**：右下角独立悬浮工具栏（`TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`）提供“编辑 / 完成”模式切换、画笔 / 矩形 / 箭头 / 橡皮、线宽 2 / 4 / 8、撤销、清空；绘制模式移除主悬浮层 `FLAG_NOT_TOUCHABLE`（拦截触摸，保留 `FLAG_NOT_FOCUSABLE` 不抢焦点、不拦截系统返回 / 主页手势），退出后恢复触摸穿透；笔画经 `AirBoardController` 本地提交入口（固定 `clientId = "android-overlay"`）走与 WS 客户端相同的 `StrokeStore` + 广播路径，语义与浏览器一致（归一化坐标、线宽档位、四工具、撤销只删自己、清空全部）；**已知副作用：工具栏为独立悬浮窗口，会被 `/frame.jpg` 采集，浏览器端能在画面中看到工具栏，这是方案 A 的已知表现**（详见 `docs/ARCHITECTURE.md` 第 12 节、`docs/UI_DESIGN.md` 2.6）；PC 桌面透明置顶层为可选项，后续批次评估；
+  - **Phase 3-2 子批次 1 已实现悬浮层触摸绘制 + 模式切换 + 回传**：右下角独立悬浮工具栏（`TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`）提供“编辑 / 完成”模式切换、画笔 / 矩形 / 箭头 / 橡皮、线宽 2 / 4 / 8、撤销、清空；绘制模式移除主悬浮层 `FLAG_NOT_TOUCHABLE`（拦截触摸，保留 `FLAG_NOT_FOCUSABLE` 不抢焦点、不拦截系统返回 / 主页手势），退出后恢复触摸穿透；笔画经 `AirBoardController` 本地提交入口（固定 `clientId = "android-overlay"`）走与 WS 客户端相同的 `StrokeStore` + 广播路径，语义与浏览器一致（归一化坐标、线宽档位、四工具、撤销只删自己、清空全部）；**已知副作用：工具栏为独立悬浮窗口，会被 `/frame.jpg` 采集，浏览器端能在画面中看到工具栏，这是方案 A 的已知表现**（详见 `docs/ARCHITECTURE.md` 第 12 节、`docs/UI_DESIGN.md` 2.6）；PC 桌面透明置顶层已于 Phase 3-3 实现：AWT `JWindow` 全屏透明置顶窗口 + AWT 自绘工具栏，`clientId = "desktop-overlay"`，Windows 透明区域可点击穿透、绘制模式整窗命中，macOS / Linux 按能力检测并降级；详见 `docs/ARCHITECTURE.md` 第 13 节与 `docs/UI_DESIGN.md` 2.7；
   - 注意避免发起端采集到自己的标注层造成递归或重复画面，按平台处理（Android 8.0+ 统一采用方案 A：放弃 `FLAG_SECURE` 接受二次渲染 + 隐藏开关兜底；若要彻底去重可评估“web 端去重渲染”方案 B 见 `docs/WEB_DEDUP_DESIGN.md`；详见 `docs/ARCHITECTURE.md` 第 10 节）。
 
 ### 4.2 浏览器接收端（设备不限）
@@ -187,7 +187,7 @@
 
 - Android 增加 `SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 全屏悬浮批注层（Phase 3-1 观看模式已实现，**Android 8.0+**；Phase 3-2 子批次 0 已恢复 Android 9 支持；不使用 `FLAG_SECURE`，方案 A 接受标注被采入 `/frame.jpg`）；
 - **Android 悬浮层触摸绘制 + 模式切换 + 回传（已实现，Phase 3-2 子批次 1）**：独立悬浮工具栏（编辑 / 完成 + 四工具 + 线宽 2/4/8 + 撤销 + 清空）、观看 / 绘制模式切换（只改窗口 flags 不重建窗口）、本地提交走 `StrokeStore` + 广播（`clientId = "android-overlay"`）、与浏览器语义一致；已知工具栏会被采入 `/frame.jpg`；Android 14+ 旋转采集修复（复用 `VirtualDisplay.resize` 替代重复 `createVirtualDisplay`）；
-- PC 增加桌面透明置顶批注层（可选）；
+- **PC 桌面透明置顶批注层（已实现，Phase 3-3）**：AWT `JWindow` 全屏透明置顶窗口 + AWT 自绘工具栏（视角/工具/线宽/撤销/清空/编辑完成，规范与 Android 悬浮层一致）；观看模式 Windows 透明区域点击穿透，绘制模式整窗命中；本地提交走同一 `StrokeStore` + 广播（`clientId = "desktop-overlay"`）；停止共享自动移除；透明能力不支持时降级为“不支持”提示。**Windows 实测通过，macOS / Linux 透明与置顶按能力检测、点击穿透预期不可用（需先隐藏再操作下层），未实测**；
 - 静态屏幕按需推帧（已实现，Phase 3-2：变化检测、跳过不变帧、自适应降频、无客户端暂停采集、浏览器端按 `frameSeq` 跳过 `/frame.jpg` 请求）；
 - 评估 H.264 / WebRTC 低延迟推流；
 - 完善工具栏、视觉设计与多设备适配；
@@ -228,6 +228,7 @@ AirBoard-Collab/
 │     │                            # AndroidManifest、自适应图标/字符串资源、expect actual
 │     └─ desktopMain/              # 桌面入口 Main.kt、Robot 采集/ImageIO 编码、
 │                                  # DesktopSharingHost、tray/DesktopTray.kt、expect actual
+│                                  # overlay/：PC 桌面置顶批注层（AWT JWindow + 自绘工具栏）
 ├─ protocol/
 │  ├─ PROTOCOL.md                  # 含“页面级 frame token”新增约定
 │  ├─ relay-regression.js          # 基础 8 场景；--edges 追加 6 个协议边界场景
@@ -259,7 +260,7 @@ AirBoard-Collab/
 | `docs/DEVICE_TEST_CHECKLIST.md` | 真机与浏览器联调验收清单（顶部含回归脚本两种运行方式） |
 | `docs/PHASE1_ACCEPTANCE.md`     | Phase 1 验收记录（自动化证据 + 真机待测项） |
 | `docs/PHASE2_PLAN.md`           | Phase 2 验收项、实现任务清单与启动前置条件 |
-| `docs/PHASE3_ACCEPTANCE.md`     | Phase 3 验收记录（悬浮批注层实测、版本分流修复、方案 A 决策与视觉验证、Android 9 支持恢复、悬浮层触摸绘制验收） |
+| `docs/PHASE3_ACCEPTANCE.md`     | Phase 3 验收记录（悬浮批注层实测、版本分流修复、方案 A 决策与视觉验证、Android 9 支持恢复、悬浮层触摸绘制验收、PC 桌面置顶批注层验收） |
 | `docs/WEB_DEDUP_DESIGN.md`      | 长期方案设计：放弃 `FLAG_SECURE` 时 web 端去重渲染的协议候选与风险（仅设计，未实施） |
 
 ---

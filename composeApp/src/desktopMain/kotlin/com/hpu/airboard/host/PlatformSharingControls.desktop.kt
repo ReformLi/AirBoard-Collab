@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +33,9 @@ import androidx.compose.ui.unit.sp
 import com.hpu.airboard.AirBoardColors
 import com.hpu.airboard.DesktopGuidance
 import com.hpu.airboard.DesktopOs
+import com.hpu.airboard.PrimaryButton
+import com.hpu.airboard.SecondaryButton
+import com.hpu.airboard.overlay.DesktopFloatingOverlay
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.round
 
@@ -329,8 +335,151 @@ private fun NoticeRow(text: String, onDismiss: () -> Unit) {
     }
 }
 
-/** Desktop 端不显示 Android 悬浮批注层入口（PC 桌面透明置顶批注层不在 Phase 3-1 范围内，后续批次评估）。 */
+/**
+ * Desktop 首页“置顶批注层”入口卡片（Phase 3-3）。
+ *
+ * 位置与 Android 悬浮批注层入口一致（首页主状态卡片下方、标注预览卡片之前）。
+ * PC 没有 `SYSTEM_ALERT_WINDOW` 权限环节：透明能力由 `DesktopFloatingOverlay.refreshSupport()`
+ * 检测（`perPixelTranslucency` + 实际设置透明背景），不支持时只展示“不支持”说明。
+ * 状态与文案由 desktopMain 纯函数 [desktopOverlayEntryUi] 计算，本文件只负责渲染与转发点击。
+ */
 @Composable
 actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
-    // Desktop 端为空实现
+    val host = rememberSharingHost() as? DesktopSharingHost ?: return
+    val overlayState by DesktopFloatingOverlay.state.collectAsState()
+
+    LaunchedEffect(Unit) {
+        DesktopFloatingOverlay.refreshSupport()
+    }
+
+    val ui = desktopOverlayEntryUi(
+        supported = overlayState.supported,
+        isSharing = isSharing,
+        overlayAttached = overlayState.attached,
+        overlayHidden = overlayState.hidden,
+        enabled = enabled,
+        passThroughSupported = desktopOverlayTransparentPassThroughSupported(DesktopOs.current),
+    )
+
+    val statusColor = when (ui.status) {
+        DesktopOverlayEntryStatus.UNSUPPORTED -> AirBoardColors.TextMuted
+        DesktopOverlayEntryStatus.WAITING_FOR_SHARING -> AirBoardColors.TextMuted
+        DesktopOverlayEntryStatus.READY_TO_SHOW -> AirBoardColors.TextMuted
+        DesktopOverlayEntryStatus.ACTIVE -> AirBoardColors.Success
+        DesktopOverlayEntryStatus.HIDDEN -> AirBoardColors.Warning
+    }
+
+    val cardShape = RoundedCornerShape(20.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(16.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(AirBoardColors.Surface)
+                .border(1.dp, AirBoardColors.Border, cardShape)
+                .padding(20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "置顶批注层",
+                    color = AirBoardColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = ui.statusLabel,
+                    color = statusColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = ui.hint,
+                color = AirBoardColors.TextMuted,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+            )
+
+            val message = overlayState.message
+            if (message != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    color = AirBoardColors.Warning,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+
+            if (ui.hideToggleVisible) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "隐藏置顶批注层",
+                            color = AirBoardColors.TextPrimary,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "开启后隐藏置顶批注层：屏幕上不显示标注，采集画面不含标注（默认关闭）",
+                            color = AirBoardColors.TextMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = overlayState.hidden,
+                        onCheckedChange = { DesktopFloatingOverlay.setHidden(it) },
+                        enabled = enabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = AirBoardColors.OnAccent,
+                            checkedTrackColor = AirBoardColors.Accent,
+                            uncheckedThumbColor = AirBoardColors.TextMuted,
+                            uncheckedTrackColor = AirBoardColors.SurfaceRaised,
+                        ),
+                    )
+                }
+            }
+
+            // 不支持透明置顶窗口的系统不展示开启按钮，仅保留状态与说明文案
+            if (ui.status != DesktopOverlayEntryStatus.UNSUPPORTED) {
+                Spacer(Modifier.height(16.dp))
+
+                when (ui.status) {
+                    DesktopOverlayEntryStatus.UNSUPPORTED -> Unit
+
+                    DesktopOverlayEntryStatus.ACTIVE, DesktopOverlayEntryStatus.HIDDEN -> SecondaryButton(
+                        text = ui.primaryLabel,
+                        enabled = ui.primaryEnabled,
+                        onClick = {
+                            DesktopFloatingOverlay.clearMessage()
+                            DesktopFloatingOverlay.hide()
+                        },
+                    )
+
+                    DesktopOverlayEntryStatus.WAITING_FOR_SHARING,
+                    DesktopOverlayEntryStatus.READY_TO_SHOW -> PrimaryButton(
+                        text = ui.primaryLabel,
+                        enabled = ui.primaryEnabled,
+                        onClick = {
+                            DesktopFloatingOverlay.show(AirBoardRuntime.controller, host.selectedScreen)
+                        },
+                    )
+                }
+            }
+        }
+    }
 }

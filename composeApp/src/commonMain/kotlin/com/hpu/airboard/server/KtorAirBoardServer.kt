@@ -451,9 +451,10 @@ class KtorAirBoardServer(
                 }
                 is AuthOutcome.Success -> {
                     val hello = auth.hello
-                    // 保留本地悬浮层固定 clientId：浏览器在 hello 中声明该 ID 时重新分配随机 ID，避免顶替/越权撤销本地笔画
+                    // 保留发起端本地固定 clientId（Android 悬浮层 / PC 置顶批注层）：浏览器在 hello 中声明这些 ID
+                    // 时重新分配随机 ID，避免顶替/越权撤销本地笔画
                     val pendingClientId = hello.clientId
-                        ?.takeIf { isValidClientId(it) && it != AppConfig.LOCAL_OVERLAY_CLIENT_ID }
+                        ?.takeIf { isValidClientId(it) && !AppConfig.isLocalClientId(it) }
                         ?: generateClientId()
                     val name = hello.name?.trim()?.take(AppConfig.MAX_CLIENT_NAME_LENGTH)
                         ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLIENT_NAME
@@ -759,12 +760,13 @@ class KtorAirBoardServer(
     }
 
     // ------------------------------------------------------------------------
-    // 发起端本地提交（Android 悬浮批注层）：与 WS 路径共用 StrokeStore + 广播，clientId 固定
+    // 发起端本地提交（Android 悬浮层 / PC 桌面置顶批注层）：与 WS 路径共用 StrokeStore + 广播，
+    // clientId 由调用方指定（默认 android-overlay，PC 置顶层传 desktop-overlay）
     // ------------------------------------------------------------------------
 
-    override suspend fun submitLocalDrawStart(strokeId: String, tool: Tool, lineWidth: Int, point: Point) {
+    override suspend fun submitLocalDrawStart(strokeId: String, tool: Tool, lineWidth: Int, point: Point, clientId: String) {
         stateMutex.withLock {
-            when (val result = store.startStroke(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, tool, lineWidth, point)) {
+            when (val result = store.startStroke(strokeId, clientId, tool, lineWidth, point)) {
                 is StartStrokeResult.Started -> {
                     val stroke = result.stroke
                     _strokes.value = store.snapshot()
@@ -786,9 +788,9 @@ class KtorAirBoardServer(
         }
     }
 
-    override suspend fun submitLocalDrawMove(strokeId: String, point: Point) {
+    override suspend fun submitLocalDrawMove(strokeId: String, point: Point, clientId: String) {
         stateMutex.withLock {
-            when (val result = store.appendPoint(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, point)) {
+            when (val result = store.appendPoint(strokeId, clientId, point)) {
                 is AppendPointResult.Appended -> {
                     val stroke = result.stroke
                     _strokes.value = store.snapshot()
@@ -806,9 +808,9 @@ class KtorAirBoardServer(
         }
     }
 
-    override suspend fun submitLocalDrawEnd(strokeId: String, point: Point) {
+    override suspend fun submitLocalDrawEnd(strokeId: String, point: Point, clientId: String) {
         stateMutex.withLock {
-            when (val result = store.finishStroke(strokeId, AppConfig.LOCAL_OVERLAY_CLIENT_ID, point)) {
+            when (val result = store.finishStroke(strokeId, clientId, point)) {
                 is FinishStrokeResult.Finished -> {
                     val stroke = result.stroke
                     _strokes.value = store.snapshot()
@@ -826,14 +828,14 @@ class KtorAirBoardServer(
         }
     }
 
-    override suspend fun submitLocalUndo() {
+    override suspend fun submitLocalUndo(clientId: String) {
         stateMutex.withLock {
-            when (val result = store.undo(AppConfig.LOCAL_OVERLAY_CLIENT_ID, null)) {
+            when (val result = store.undo(clientId, null)) {
                 is UndoResult.Undone -> {
                     _strokes.value = store.snapshot()
                     val ack = UndoAckMessage(
                         removedStrokeId = result.removedStrokeId,
-                        clientId = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
+                        clientId = clientId,
                         revision = result.revision,
                     )
                     broadcastLocked(encodeMessage(ack), excludeClientId = null)
@@ -843,11 +845,11 @@ class KtorAirBoardServer(
         }
     }
 
-    override suspend fun submitLocalClear() {
+    override suspend fun submitLocalClear(clientId: String) {
         stateMutex.withLock {
             val result = store.clearAll()
             _strokes.value = store.snapshot()
-            val ack = ClearAckMessage(by = AppConfig.LOCAL_OVERLAY_CLIENT_ID, revision = result.revision)
+            val ack = ClearAckMessage(by = clientId, revision = result.revision)
             broadcastLocked(encodeMessage(ack), excludeClientId = null)
         }
     }

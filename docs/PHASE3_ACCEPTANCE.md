@@ -256,3 +256,71 @@
 - 证据目录：`composeApp/build/verify_p32_sub1/`（窗口 dumpsys、UI dump、截图、WS 观察日志、`/frame.jpg`、无头 Chrome canvas 校验结果、Android 9 证据）；
 - 文档同步：`protocol/PROTOCOL.md`（5.6 补 bullet + 新增 5.9 节，无消息/字段变更）、`docs/ARCHITECTURE.md`（10.2 触摸/焦点行 + 新增第 12 节）、`docs/UI_DESIGN.md`（2.5 文案 + 新增 2.6 工具栏规范）、`docs/DEVICE_TEST_CHECKLIST.md`（第 8 节前置 + 第 9 节单测数 + 新增第 10 节 16 项验收）、`README.md`（4.1 / 权限表 / 路线图 / 文档索引）；
 - 已知副作用：工具栏为独立悬浮窗口会被采入 `/frame.jpg`（方案 A 已知表现）；`FLAG_NOT_FOCUSABLE` 在部分系统上会使悬浮窗 alpha 被限制为 0.8（MuMu Android 15 观察到，不影响功能）。
+
+## 9. Phase 3-3：PC 桌面透明置顶批注层（2026-12-17）
+
+### 9.1 目标与范围
+
+- PC 发起端在“当前屏幕之上”显示全透明置顶批注层，实时渲染浏览器 / Android 回传标注，并支持鼠标绘制回传；
+- 约束：不执行 git / 打包命令；不修改 `protocol/` 语义（5.9 本地提交语义已适用）；不引入新依赖（无 JNA）；不修改 Android 端代码；平台差异用 `desktopMain` actual 隔离；置顶层必须由用户点击“开启置顶批注层”后才出现。
+
+### 9.2 技术选型与关键决策
+
+| 编号 | 选项 | 决策 | 理由 |
+| --- | --- | --- | --- |
+| T1 | 置顶窗口技术 | **AWT `JWindow`**（per-pixel 透明 + 自绘 `JPanel`），不用 Compose 透明 `Window` | Compose 1.7.3 在 Windows 会把面板背景设为 `Color(0,0,0,1)` 且 `isOpaque=true`（`Utils.desktop.kt`），**主动阻止**透明像素点击穿透；AWT 分层窗口 `alpha=0` 像素不参与命中，实测可穿透 |
+| T2 | 点击穿透方案 | **(a)+(e)**：观看模式背景 alpha=0（透明区穿透）、绘制模式 alpha=1（视觉全透明但整窗命中） | 无需 JNA；Windows 实测三项均成立；macOS/Linux 预期穿透不可用，按 13.3 降级；JNA 方案（b）列为后续可选增强，本批不引入 |
+| T3 | 工具栏 | **AWT 自绘独立 `JWindow`**，复用 `UI_DESIGN.md` 2.6 规范 | 与置顶层同一套技术，避免 Compose 透明窗口限制；视觉与 Android 完全一致（292×108、52×44、圆角 14/10、`#0E1014` 90%、`accentSoft` 选中、实心 `accent` 完成） |
+| T4 | clientId | 新增 `desktop-overlay` / `desktop-overlay-` 前缀；`submitLocalDraw*` 增加 `clientId` 参数（默认 `android-overlay`） | 与 Android 悬浮层隔离，撤销归属清晰；Android 现有调用零改动；`hello` 对两个本地 ID 均做冒用防护 |
+| T5 | 渲染策略 | 订阅 `controller.strokes` 快照，30fps 节流；离屏 ARGB 图层 + `AlphaComposite.Clear` 实现橡皮擦 | 与 Android 一致（无本地乐观图层），橡皮擦只擦标注层、不擦穿下层画面；绘制模式下被擦区域仍保持 alpha=1 可命中 |
+
+### 9.3 调研探针结论（实施前）
+
+环境：Windows 11 Home China（build 26300），JDK 17.0.1（Gradle `JAVA_HOME`）/ JDK 21.0.6，屏幕 1707×1067 逻辑像素 @1.5x。
+
+| 探针 | 结论 |
+| --- | --- |
+| `GraphicsDevice.isWindowTranslucencySupported(PERPIXEL_TRANSPARENT / TRANSLUCENT / PERPIXEL_TRANSLUCENT)` | 三项均为 `true`；`JWindow.setBackground(Color(0,0,0,0))` 成功 |
+| 透明 | 置顶层覆盖纯蓝窗口，中心像素 `rgba(0,0,255,255)`（透出下层），笔画像素 `rgba(255,107,53,255)` |
+| 置顶 | 另一窗口 `toFront()` 后置顶层笔画仍在最上；`isAlwaysOnTop=true` |
+| 观看模式穿透 | 点击透明区域 → 下层窗口收到；点击笔画像素 → 置顶层收到；`focusableWindowState=false/true` 结果一致 |
+| 绘制模式全屏命中 | 背景 alpha=1 时点击/拖拽整窗命中（`pressCount=1, dragMoveCount=11`）；截图像素 `rgba(0,0,253,255)`，肉眼无差 |
+| 全屏透明层绘制成本 | 1707×1067 / 50 条 ≈ 11.6ms/帧；2560×1600 / 80 条 ≈ 19.2ms/帧（30fps 预算 33.3ms） |
+
+> 探针程序为临时验证（`%TEMP%\airboard-overlay-probe\`），未提交仓库。
+
+### 9.4 自动化验证
+
+| 项目 | 结果 |
+| --- | --- |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **BUILD SUCCESSFUL，107 项全通过**（原 92 + 新增 15：`DesktopOverlayUiTest` 11 项、`DesktopOverlayLocalSubmitTest` 4 项） |
+| `AIRBOARD_RUN_REGRESSION=1`（`--no-daemon`） | 通过，输出 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项` |
+| `:composeApp:assembleDebug --offline` | **BUILD SUCCESSFUL**（Android 端未受影响） |
+| 新增覆盖 | 入口状态机与穿透文案、观看/绘制背景 alpha、Windows 专属穿透判断、多屏负坐标 bounds/非法尺寸、工具栏位置、`desktop-overlay` 本地 start/move/end + 广播、双端撤销隔离、清空 `by`、hello 不能冒用 `desktop-overlay` |
+
+### 9.5 Windows 实机验证（`:composeApp:run`，JDK 17.0.1）
+
+- **共享与入口**：点击「开始共享」后端口 8080、配对码 `093660`、在线 0 台；“置顶批注层”卡片“未开启”，「开启置顶批注层」在共享前禁用（未主动点击前不创建窗口）；
+- **透明置顶**：点击开启后无黑底/遮罩，仅右下角出现工具栏（面板 292×108 逻辑像素，圆角与颜色符合 2.6）；切换到 IDE 等其他窗口后置顶层仍在其上；Alt+Tab/任务栏无置顶窗口；
+- **浏览器标注叠加**：WS 客户端画矩形（0.15,0.2 → 0.55,0.55）→ 屏幕出现橙色描边矩形，位置与归一化坐标一致，叠加在 IDE 窗口之上；
+- **绘制模式**：点“编辑”（按钮变为实心“完成”）后鼠标拖拽（400,700 → 800,760）连续绘制；WS 观察日志收到 `draw_relay start/move×25/end`，`clientId="desktop-overlay"`、`strokeId="desktop-overlay-1"`；点“完成”后拖拽不再产生笔画（穿透恢复）；
+- **`/frame.jpg`（方案 A）**：960×600 帧内采样到笔画橙色像素（画笔处 77 px、矩形上边 136 px），背景区域无橙色；
+- **撤销 / 清空**：工具栏“撤销” → `undo_ack removed=desktop-overlay-1 clientId=desktop-overlay`，屏幕上只剩浏览器矩形；“清空” → `clear_ack by=desktop-overlay`，屏幕标注全部消失；
+- **隐藏 / 恢复**：打开“隐藏置顶批注层” → 标注与工具栏同时消失、卡片“已隐藏”；关闭开关 → 标注与工具栏立即恢复（卡片“显示中”）；
+- **停止共享**：点击「停止共享」→ 置顶窗口与工具栏自动移除，卡片回到“未开启”（按钮禁用），`/status` 连接拒绝，无残留窗口；
+- **穿透**：观看模式下置顶层显示时，点击首页卡片开关/按钮可正常响应（点击落到下层应用）；
+- **稳定性**：全程 0 崩溃、0 异常弹窗。
+
+### 9.6 平台差异与未实测项
+
+- **macOS / Linux 未实测**（验证机为 Windows）：按 `isWindowTranslucencySupported(PERPIXEL_TRANSLUCENT)` 做透明能力检测；不支持的平台（无合成器/headless）进入 `UNSUPPORTED`，不创建窗口；
+- macOS / Linux 预期透明与置顶可用、透明区域点击穿透不可用（窗口矩形命中）；UI 已内置降级文案“当前系统不支持透明区域点击穿透，需要操作下层应用时请先隐藏置顶批注层”，并保留隐藏/关闭兜底；
+- 置顶对全屏独占游戏、UAC 安全桌面不生效；部分 Linux WM 可能忽略置顶 hint（无法可靠检测，文档标注）。
+
+### 9.7 文档同步
+
+- `docs/ARCHITECTURE.md`：新增第 13 节（技术选型、穿透机制与实测数值、三平台降级、坐标/多屏、生命周期、clientId、渲染性能、已知限制、测试）；
+- `docs/UI_DESIGN.md`：新增 2.7（PC 入口卡片状态表 + 工具栏复用 2.6 说明）；
+- `docs/DEVICE_TEST_CHECKLIST.md`：新增第 11 节 PC 置顶批注层验收 14 项（标注 Windows 已实测项与 macOS/Linux 未实测项）；
+- `README.md`：路线图 Phase 3-3 标记为已实现（Windows 完整、macOS/Linux 部分能力降级）；
+- `protocol/PROTOCOL.md` 未修改（本地提交语义沿用 5.9，协议版本保持 1）。

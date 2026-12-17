@@ -67,11 +67,12 @@ composeApp/src/
 ├─ desktopMain/kotlin/com/hpu/airboard/
 │  ├─ Main.kt                    # application { Window { App() } }
 │  ├─ capture/{ScreenCapture.desktop,FrameEncoder.desktop}.kt  # AWT Robot / ImageIO JPEG
-│  ├─ host/SharingHost.desktop.kt # 桌面共享宿主 + Phase 2 扩展点注释占位
+│  ├─ host/{SharingHost,PlatformSharingControls,DesktopOverlayUi}.desktop.kt  # 共享宿主 / 置顶层入口与纯逻辑
+│  ├─ overlay/{DesktopFloatingOverlay,DesktopOverlayView,DesktopOverlayToolbarView}.kt  # AWT 置顶层与工具栏
 │  ├─ platform/{LocalNetworkInfo,PortProbe,PlatformClock}.desktop.kt
 │  └─ core/SecureRandom.desktop.kt
 ├─ commonTest/kotlin/com/hpu/airboard/         # 协议编解码、PairingCode、StrokeStore、服务契约（33 项）
-└─ desktopTest/kotlin/com/hpu/airboard/server/ # 集成测试（4 项）、协议边界（6 项）、共用测试客户端
+└─ desktopTest/kotlin/com/hpu/airboard/        # 集成/协议边界/悬浮层/置顶层测试（含共用 TestWsClient）
 ```
 
 ### 2.1 各 source set 职责
@@ -80,7 +81,7 @@ composeApp/src/
 | --- | --- | --- |
 | `commonMain` | 协议模型与 JSON 配置、全局常量、配对码逻辑、`StrokeStore` 状态机、服务接口与帧缓存、Compose UI（`App`）、所有 `expect` 声明。只依赖 KMP 兼容库（Compose、Ktor Server 通用 API、serialization、coroutines）。 | 不引用 `android.*`、`java.*`、`javax.*` 或特定平台 GUI API。 |
 | `androidMain` | `MainActivity`、`Application`、`AndroidManifest`、MediaProjection/ImageReader/Bitmap 实现、Android 网络安全信息、Android 专属权限与前台服务。 | 不复制协议/状态机逻辑；只实现 `actual` 与 Android 入口。 |
-| `desktopMain` | 桌面 `main` 入口与窗口、桌面屏幕采集/JPEG 编码（Phase 1 已预实现，Phase 2 完善多屏/DPI/托盘）、JVM 网络信息与加密随机。 | 不改动浏览器协议；PC 端必须复用同一 `web/www/index.html`。 |
+| `desktopMain` | 桌面 `main` 入口与窗口、桌面屏幕采集/JPEG 编码（Phase 1 已预实现，Phase 2 完善多屏/DPI/托盘）、JVM 网络信息与加密随机、PC 桌面置顶批注层（AWT `JWindow` + 自绘工具栏，Phase 3-3）。 | 不改动浏览器协议；PC 端必须复用同一 `web/www/index.html`。 |
 | `commonTest` | 对纯 Kotlin 逻辑做无平台依赖测试；通过 `:composeApp:desktopTest` 在 JVM 上执行。 | 不依赖 Android 框架或真实网络。 |
 | `desktopTest` | 真实监听本地端口的 Ktor 服务集成测试、协议边界测试、共用 WebSocket 测试客户端，以及按 `AIRBOARD_RUN_REGRESSION=1` 门控的回归脚本用例。 | 不依赖 Android 真机；默认不要求 Node（门控用例跳过）。 |
 
@@ -94,7 +95,7 @@ composeApp/src/
 | 变化检测 | `interface FrameChangeDetector { fun hasSignificantChange(previous: PlatformImage, current: PlatformImage): Boolean }` + `expect fun createFrameChangeDetector()`（`capture/FrameChangeDetector.kt`）；网格采样纯逻辑 `GridFrameChangeDetector`（commonMain） | `AndroidFrameChangeDetector`：`Bitmap.getPixel` 32×32 网格采样 | `DesktopFrameChangeDetector`：`BufferedImage.getRGB` 32×32 网格采样 | **已实现（Phase 3-2）** |
 | 网络端口探测 | `expect fun probeTcpPortAvailable(host, port)` / `probeTcpConnect(host, port, timeoutMs)`（`platform/PortProbe.kt`） | `ServerSocket.bind` 预探测 + `Socket.connect` 确认监听 | 同构 JVM 实现 | **已实现** |
 | 共享宿主 | `interface SharingHost` + `@Composable expect fun rememberSharingHost()`（`host/SharingHost.kt`） | `SharingHost.android.kt`：`RequestPermission`（POST_NOTIFICATIONS）+ `StartActivityForResult`（MediaProjection 授权）+ 启动前台服务 | `SharingHost.desktop.kt`：直接调用桌面采集 | **已实现** |
-| 悬浮批注层入口 | `@Composable expect fun PlatformFloatingOverlayEntry(isSharing, enabled)`（`host/PlatformSharingControls.kt`）；状态/文案纯函数 `floatingOverlayEntryUi`、版本判断 `isFloatingOverlaySupported(apiLevel)` 与窗口类型 `floatingOverlayWindowType(apiLevel)`（`host/FloatingOverlayUi.kt`） | `host/PlatformFloatingOverlayEntry.android.kt`：悬浮批注层卡片（不支持 / 权限引导 / 开启 / 隐藏 / 关闭）+ `overlay/AndroidFloatingOverlay.kt` 窗口控制器（Android 8.0 / API 26+ 启用，低于 API 26 安全拒绝兜底） | 空实现（PC 透明置顶批注层不在 Phase 3-1 范围） | **已实现（Phase 3-1 观看模式；Phase 3-2 子批次 0 恢复 Android 8.0+）** |
+| 悬浮批注层入口 | `@Composable expect fun PlatformFloatingOverlayEntry(isSharing, enabled)`（`host/PlatformSharingControls.kt`）；状态/文案纯函数 `floatingOverlayEntryUi`、版本判断 `isFloatingOverlaySupported(apiLevel)` 与窗口类型 `floatingOverlayWindowType(apiLevel)`（`host/FloatingOverlayUi.kt`） | `host/PlatformFloatingOverlayEntry.android.kt`：悬浮批注层卡片（不支持 / 权限引导 / 开启 / 隐藏 / 关闭）+ `overlay/AndroidFloatingOverlay.kt` 窗口控制器（Android 8.0 / API 26+ 启用，低于 API 26 安全拒绝兜底） | `host/PlatformSharingControls.desktop.kt`：置顶批注层卡片（不支持 / 未开启 / 显示中 / 已隐藏）+ `overlay/DesktopFloatingOverlay.kt`（AWT 全屏透明置顶 + 自绘工具栏，Phase 3-3） | **已实现（Phase 3-1/3-2 Android；Phase 3-3 Desktop）** |
 | 平台时钟 | `expect fun currentEpochMs(): Long`（`platform/PlatformClock.kt`） | `System.currentTimeMillis()` | `System.currentTimeMillis()` | **已实现** |
 | 局域网信息 | `expect interface LocalNetworkInfo`（`localIpv4Addresses()`、`primaryIpv4Address()`、`deviceName()`）+ `expect fun createLocalNetworkInfo()` | 枚举 `NetworkInterface` 的非回环 IPv4；`deviceName()` 返回 `Build.MODEL` | 同样的 IPv4 枚举；`deviceName()` 返回主机名/`COMPUTERNAME` | **已实现** |
 | 平台名称 | `expect val platformName: String` | `"Android"` | `"Desktop JVM"` | **已实现** |
@@ -561,3 +562,112 @@ BoardOverlayView.onTouchEvent (绘制模式)
 
 - 新增单测 9 项（总计 92 项）：`OverlayDrawTest`（模式切换、工具/线宽、坐标归一化与裁剪、最小采样距离、绘制模式窗口标志）、`OverlayLocalSubmitTest`（本地提交更新状态机并向 WS 广播、本地撤销只删自己的笔画、清空广播、hello 不能冒用本地 clientId）；
 - 模拟器（MuMu Android 15）与真机（HUAWEI Android 9）验证：工具栏显示、编辑/完成模式切换标志、画笔/矩形/箭头/橡皮、撤销/清空同步浏览器 canvas、`/frame.jpg` 含标注、隐藏时工具栏一并移除、旋转后绘制模式保持与工具栏重定位、`logcat` 0 次 `FATAL EXCEPTION`。详见 `docs/PHASE3_ACCEPTANCE.md` 第 8 节与 `docs/DEVICE_TEST_CHECKLIST.md` 第 10 节。
+
+## 13. Phase 3-3：PC 桌面透明置顶批注层
+
+> 目标：PC 发起端也能在“当前屏幕之上”显示透明置顶批注层，实时渲染浏览器 / Android 回传的标注，并支持鼠标绘制回传。协议无扩展（`PROTOCOL.md` 5.9 的“发起端本地提交”语义同样适用于 PC）；不引入新依赖；不修改 Android 端实现。
+
+### 13.1 技术选型：AWT 而非 Compose 透明窗口
+
+| 方案 | 结论 | 理由 |
+| --- | --- | --- |
+| Compose `Window(transparent = true, undecorated = true, alwaysOnTop = true, focusable = false)` | **不采用** | API 存在，但 Compose 1.7.3 在 Windows 上会把内容面板背景设为 `Color(0,0,0,1)` 且 `isOpaque = true`（`androidx/compose/ui/awt/Utils.desktop.kt`），注释明确说明这是为了在 GPU 渲染下**阻止**透明像素点击穿透；与“观看模式透明区域穿透”的目标直接冲突 |
+| AWT `JWindow`（per-pixel 透明背景 + 自绘 `JPanel`） | **采用** | 透明、置顶、透明像素点击穿透均在 Windows 实测成立；无任务栏入口；与 Compose 主窗口共存于同一 EDT；工具栏复用同一套 AWT 绘制，不受 Compose 透明窗口限制 |
+
+- 置顶层：`JWindow`，`background = Color(0,0,0,0)`、`isAlwaysOnTop = true`、`focusableWindowState = false`、bounds = 采集目标屏逻辑 bounds；
+- 工具栏：独立 `JWindow`（同样透明 + 置顶 + 不抢焦点 + `alpha=1` 背景保证整窗可点），贴屏幕右下角；创建顺序在主置顶层之后并 `toFront()`，保证位于置顶层之上；
+- 主窗口、首页入口卡片仍是 Compose；平台差异通过 `desktopMain` actual 隔离，`commonMain` 不出现 `if (isDesktop)`。
+
+### 13.2 点击穿透机制（难点 2，实测结论）
+
+AWT 没有 Android 的 `FLAG_NOT_TOUCHABLE`，Windows 上的可行机制是**分层窗口（layered window）按像素 alpha 命中测试**：`alpha = 0` 的像素不参与命中，鼠标消息穿透到下层窗口。
+
+| 模式 | 背景 alpha | 效果 |
+| --- | --- | --- |
+| 观看 `VIEWING` | `0` | 透明区域点击穿透到下层应用；笔画像素与工具栏仍拦截点击（Windows 实测） |
+| 绘制 `DRAWING` | `1`（视觉仍全透明，1/255） | 整窗参与命中（可全屏绘制）；截图像素误差 ≤ 2/255，肉眼不可见 |
+
+- 切换模式只改 `DesktopOverlayView.background` alpha，不重建窗口；退出绘制模式先 `finishActiveGesture()` 以最后采样点收尾；
+- 探针实测（Windows 11 23H2 build 26300，JDK 17.0.1 / 21.0.6，屏幕 1707×1067 @1.5x）：
+  - 透明窗口正常透出下层内容；`isAlwaysOnTop = true` 在其他窗口 `toFront()` 后仍压住；
+  - 观看模式点击透明区域 → 下层窗口收到（`result=base`）；点击笔画像素 → 置顶层收到；
+  - 绘制模式（alpha=1）全窗点击/拖拽命中（`pressCount=1, dragMoveCount=11`）；
+  - 全屏透明层 30fps 绘制成本：1707×1067 / 50 条笔画 ≈ **11.6 ms/帧**，2560×1600 / 80 条 ≈ **19.2 ms/帧**（预算 33.3 ms）；
+  - `GraphicsDevice.isWindowTranslucencySupported(PERPIXEL_TRANSLUCENT)` 为公开能力判断（你提到的 `GraphicsEnvironment.isWindowTranslucentSupported()` 在 JDK 17/21 非公开 API，不可直接调用）。
+
+### 13.3 三平台可行性与降级
+
+| 平台 | 透明 | 置顶 | 透明区点击穿透 | 结论 |
+| --- | --- | --- | --- | --- |
+| Windows 10/11 | ✅ 实测 | ✅ 实测 | ✅ 实测（笔画像素除外） | 完整体验 |
+| macOS | 预期 ✅（Quartz + per-pixel translucency） | 预期 ✅ | ❌ 预期不穿透（AppKit 按窗口矩形命中） | 透明 + 置顶可用；穿透降级 |
+| Linux X11 + 合成器 | 预期 ✅ | 预期 ✅（个别 WM 忽略 hint） | ❌ 预期不穿透 | 同上 |
+| Linux 无合成器 / headless | ❌ | — | — | `UNSUPPORTED`，不创建窗口 |
+
+降级策略（`desktopOverlayEntryUi` 纯函数驱动）：
+1. 能力检测失败（`GraphicsEnvironment.isHeadless()` / `isWindowTranslucencySupported(PERPIXEL_TRANSLUCENT) == false` / 实际设置透明背景抛异常）→ 入口卡片 `UNSUPPORTED`：只显示说明，不创建窗口、不崩溃，共享与浏览器批注不受影响；
+2. 透明可用但穿透不可用（macOS/Linux）：入口卡片“开启”文案改为“当前系统不支持透明区域点击穿透，需要操作下层应用时请先隐藏置顶批注层”，并保留“隐藏置顶批注层”开关与“关闭置顶批注层”按钮兜底；
+3. 置顶被 WM 忽略无法可靠检测，仅在文档标注；
+4. 可选后续增强（本批**未引入**）：JNA 调 `WS_EX_TRANSPARENT`（Windows，含笔画区域全窗穿透）/ `NSWindow.setIgnoresMouseEvents`（macOS）；需先批准新增依赖。
+
+### 13.4 坐标系、多屏与 HiDPI
+
+- 窗口 bounds 取 `DesktopSharingHost.selectedScreen.bounds`（与 `DesktopScreenCapture` 同一块屏），归零到该屏左上角；副屏在主屏左侧时为负坐标，原样保留（`desktopOverlayBounds` 纯函数覆盖）；
+- 鼠标坐标相对窗口 → `normalizeOverlayPoint(x, y, width, height)` 裁剪到 `[0,1]`，与采集帧使用同一矩形，HiDPI（1.5x）下比例一致，无需额外换算；
+- 共享中不允许切换屏幕，因此置顶层不跟随切换；停止共享自动移除；工具栏偏移 = 右边距 12、下边距 72（逻辑像素，避开任务栏/手势区）；工具栏尺寸按所选屏幕缩放因子（`GraphicsConfiguration.defaultTransform.scaleX`）放大（`desktopOverlayToolbarSize`），避免 4K / 高缩放屏上按钮过小。
+
+### 13.5 生命周期（用户主动 + 随共享自动回收）
+
+```text
+首页入口卡片「开启置顶批注层」（用户主动）
+  → DesktopFloatingOverlay.show(controller, selectedScreen)
+  → 创建主置顶层 JWindow + 工具栏 JWindow（EDT）
+  → 订阅 controller.strokes（30fps 节流重绘）+ controller.ui（共享状态）
+共享停止（首页 / 托盘 / 系统结束）→ 自动 detachWindows()（移除两窗口、取消订阅）
+用户「关闭置顶批注层」→ hide() → detachWindows()
+用户「隐藏置顶批注层」→ setHidden(true) → 两窗口 isVisible=false（保留窗口、订阅与标注数据）
+```
+
+- 窗口不自动弹出；入口卡片状态：`UNSUPPORTED / WAITING_FOR_SHARING / READY_TO_SHOW / ACTIVE / HIDDEN`，与 Android 的 `FloatingOverlayUi` 对齐但无 `NEED_PERMISSION`（PC 无悬浮窗权限）；
+- `DesktopFloatingOverlay` 为进程级单例，作用域 `Dispatchers.Main`（AWT EDT）；`show/hide` 可从非 EDT 调用（内部 `invokeAndWait`）；
+- 启动/停止中（`busy`）按钮禁用，避免半启动状态创建窗口。
+
+### 13.6 本地提交与 clientId 隔离
+
+- 新增 `AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID = "desktop-overlay"`、`LOCAL_DESKTOP_OVERLAY_STROKE_PREFIX = "desktop-overlay-"`（`strokeId` 形如 `desktop-overlay-1`）；`isLocalClientId(value)` 统一判定两个本地 ID，`localStrokePrefix(clientId)` 选择前缀；
+- `AirBoardServer.submitLocalDrawStart/Move/End/Undo/Clear` 增加 `clientId` 参数（默认 `android-overlay`，Android 现有调用零改动）；`KtorAirBoardServer` / `PlaceholderAirBoardServer` 同步实现；`AirBoardController` 新增带 `clientId` 的重载，内部命令携带 `clientId`，单消费者 `Channel` 保证顺序；
+- `hello` 阶段浏览器声明 `android-overlay` 或 `desktop-overlay` 都会被重新分配随机 `c-xxxxxxxx`（`AppConfig.isLocalClientId`），防冒用与越权撤销；
+- 撤销只删除当前 `clientId` 自己最近一条已完成笔画；清空广播 `by = desktop-overlay`；与浏览器 / Android 悬浮层语义一致（12.7 表同样适用）。
+
+### 13.7 渲染与性能
+
+- `DesktopOverlayView` 使用 `Graphics2D` 直接绘制（软件管线，per-pixel 透明窗口强制），几何复用 commonMain `BoardStrokeRenderer.planAll`（pen / rect / arrow / eraser 语义与浏览器、Android 完全一致）；
+- 标注先画入离屏 `TYPE_INT_ARGB` 图层：`AlphaComposite.Clear` 清空 → 逐条绘制（橡皮擦用 `Clear` 只擦标注层）→ 叠加到按模式铺底的窗口缓冲；因此橡皮擦不会擦穿下层画面，绘制模式下被擦区域仍保持 alpha=1 可命中；
+- 订阅 `controller.strokes`，`FloatingOverlayRefresh` 30fps 节流；静默期不重绘（仅 revision 变化触发），避免透明层占 CPU；
+- 已知性能边界：4K 全屏 + 大量笔画时单帧可能接近 33ms 预算；如后续需要可改为脏矩形重绘（本批未做）。
+
+### 13.8 已知限制（方案 A 延续）
+
+- 置顶层与工具栏会被 `Robot.createScreenCapture` 采进 `/frame.jpg`（方案 A，与 Android 一致），浏览器端本地 canvas 与画面中的标注重合；
+- 观看模式下笔画像素、工具栏区域会拦截点击（透明区域才穿透）；需要操作被笔画覆盖的位置时先隐藏或关闭置顶层；
+- 置顶层不覆盖全屏独占游戏、UAC 安全桌面等特殊桌面；
+- macOS / Linux 未实测（本机为 Windows），透明/置顶按 AWT 能力检测降级，穿透按 13.3 降级；
+- 工具栏“清空”无二次确认（与浏览器/Android 一致，清空不可撤销）。
+
+### 13.9 测试与验证要点
+
+- 新增 15 项 desktopTest（总计 107 项）：
+  - `DesktopOverlayUiTest` 11 项：入口状态机（不支持 / 未共享 / 可开启 / 显示中 / 已隐藏）、穿透能力文案、观看/绘制背景 alpha、工具栏“编辑/完成”切换纯函数、Windows 专属穿透判断、多屏/负坐标 bounds、非法尺寸、工具栏位置、工具栏按屏幕缩放因子计算尺寸（1.0 / 1.5 / 2.0 与非法值）；
+  - `DesktopOverlayLocalSubmitTest` 4 项：`desktop-overlay` 本地 start/move/end 写 store + WS 广播、双客户端撤销互不影响、清空 `by=desktop-overlay`、浏览器 hello 不能冒用 `desktop-overlay`；
+- Windows 实机验证（本机 `:composeApp:run`）：开启置顶批注层、浏览器 WS 画矩形叠加显示、工具栏“编辑”后鼠标绘制并广播、`/frame.jpg` 含标注、撤销/清空同步、隐藏/恢复、停止共享自动移除、0 崩溃；证据见 `docs/PHASE3_ACCEPTANCE.md` 第 9 节。
+
+### 13.10 未来可选：JNA 扩展穿透
+
+当前观看模式仅**透明区域**（`alpha=0`）点击穿透；标注笔画区域（`alpha>0`）与工具栏仍会拦截点击。如需“观看模式下点击标注区域也穿透下层”，可通过引入 JNA 扩展：
+
+- Windows：`GetWindowLong/SetWindowLong` 追加 `WS_EX_TRANSPARENT | WS_EX_LAYERED`（整个分层窗口不参与命中测试）；
+- macOS：对 `NSWindow` 调用 `setIgnoresMouseEvents(true)`；
+- Linux：按 X11 输入区域 / 合成器能力另议，跨平台一致性需单独验证。
+
+本批**不引入**该依赖，列为未来可选增强（需先完成依赖评审与 macOS/Linux 实机验证）。
+

@@ -81,6 +81,12 @@ object AppConfig {
     /** 悬浮层本地笔画 strokeId 前缀（完整形如 `android-overlay-1`，满足协议 strokeId 规则）。 */
     const val LOCAL_OVERLAY_STROKE_PREFIX: String = "android-overlay-"
 
+    // ===== 桌面置顶批注层本地绘制（Phase 3-3） =====
+    /** PC 桌面置顶批注层本地绘制的固定 clientId（与 Android 悬浮层隔离，避免撤销归属混淆）。 */
+    const val LOCAL_DESKTOP_OVERLAY_CLIENT_ID: String = "desktop-overlay"
+    /** 桌面置顶批注层本地笔画 strokeId 前缀（完整形如 `desktop-overlay-1`）。 */
+    const val LOCAL_DESKTOP_OVERLAY_STROKE_PREFIX: String = "desktop-overlay-"
+
     // ===== WebSocket 自定义关闭码 =====
     const val WS_CLOSE_AUTH_FAILED: Int = 4001
     const val WS_CLOSE_HELLO_TIMEOUT: Int = 4002
@@ -98,4 +104,19 @@ object AppConfig {
 
     /** 校验 lineWidth 是否为协议允许的 2 / 4 / 8。 */
     fun isValidLineWidth(value: Int): Boolean = value == 2 || value == 4 || value == 8
+
+    /**
+     * 是否为发起端本地（悬浮层 / 置顶批注层）专用 clientId。
+     * 服务端在 `hello` 中遇到浏览器声明这些 ID 时会重新分配随机 clientId，防止冒用本地身份。
+     */
+    fun isLocalClientId(value: String): Boolean =
+        value == LOCAL_OVERLAY_CLIENT_ID || value == LOCAL_DESKTOP_OVERLAY_CLIENT_ID
+
+    /** 本地提交使用的笔画 ID 前缀：桌面置顶批注层与 Android 悬浮层各自独立。 */
+    fun localStrokePrefix(clientId: String): String =
+        if (clientId == LOCAL_DESKTOP_OVERLAY_CLIENT_ID) {
+            LOCAL_DESKTOP_OVERLAY_STROKE_PREFIX
+        } else {
+            LOCAL_OVERLAY_STROKE_PREFIX
+        }
 }

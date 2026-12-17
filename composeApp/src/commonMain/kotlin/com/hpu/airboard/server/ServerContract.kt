@@ -88,9 +88,10 @@ interface AirBoardServer {
     suspend fun setAllowAnnotation(allowed: Boolean)
 
     // ------------------------------------------------------------------------
-    // 发起端本地提交入口（Phase 3-2 子批次 1：Android 悬浮层触摸绘制）
+    // 发起端本地提交入口（Phase 3-2 子批次 1：Android 悬浮层；Phase 3-3：PC 桌面置顶批注层）
     // 走与 WS 消息相同的内部处理路径（StrokeStore + 广播），只是不经过 WS 解包；
-    // 归属固定为 [com.hpu.airboard.core.AppConfig.LOCAL_OVERLAY_CLIENT_ID]。
+    // 归属由 [clientId] 指定，默认 [com.hpu.airboard.core.AppConfig.LOCAL_OVERLAY_CLIENT_ID]，
+    // PC 置顶层使用 [com.hpu.airboard.core.AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID]。
     // ------------------------------------------------------------------------
 
     /** 发起端本地开始一条笔画：写入 StrokeStore 并向全部 WS 客户端广播 `draw_relay(start)`。 */
@@ -99,25 +100,28 @@ interface AirBoardServer {
         tool: com.hpu.airboard.protocol.Tool,
         lineWidth: Int,
         point: com.hpu.airboard.protocol.Point,
+        clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
     )
 
     /** 发起端本地追加/更新笔画：广播 `draw_relay(move)`。 */
     suspend fun submitLocalDrawMove(
         strokeId: String,
         point: com.hpu.airboard.protocol.Point,
+        clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
     )
 
     /** 发起端本地结束笔画：广播 `draw_relay(end)`。 */
     suspend fun submitLocalDrawEnd(
         strokeId: String,
         point: com.hpu.airboard.protocol.Point,
+        clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
     )
 
-    /** 发起端本地撤销自己最近一条已完成笔画：成功时广播 `undo_ack`。 */
-    suspend fun submitLocalUndo()
+    /** 发起端本地撤销 [clientId] 自己最近一条已完成笔画：成功时广播 `undo_ack`。 */
+    suspend fun submitLocalUndo(clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID)
 
-    /** 发起端本地清空全部笔画：广播 `clear_ack`（`by` 为本地 clientId）。 */
-    suspend fun submitLocalClear()
+    /** 发起端本地清空全部笔画：广播 `clear_ack`（`by` 为 [clientId]）。 */
+    suspend fun submitLocalClear(clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID)
 }
 
 /** 编码后的完整帧（含由缓存分配的单调递增帧序号与采集时间）。 */
@@ -242,13 +246,22 @@ class PlaceholderAirBoardServer : AirBoardServer {
         tool: com.hpu.airboard.protocol.Tool,
         lineWidth: Int,
         point: com.hpu.airboard.protocol.Point,
+        clientId: String,
     ) = Unit
 
-    override suspend fun submitLocalDrawMove(strokeId: String, point: com.hpu.airboard.protocol.Point) = Unit
+    override suspend fun submitLocalDrawMove(
+        strokeId: String,
+        point: com.hpu.airboard.protocol.Point,
+        clientId: String,
+    ) = Unit
 
-    override suspend fun submitLocalDrawEnd(strokeId: String, point: com.hpu.airboard.protocol.Point) = Unit
+    override suspend fun submitLocalDrawEnd(
+        strokeId: String,
+        point: com.hpu.airboard.protocol.Point,
+        clientId: String,
+    ) = Unit
 
-    override suspend fun submitLocalUndo() = Unit
+    override suspend fun submitLocalUndo(clientId: String) = Unit
 
-    override suspend fun submitLocalClear() = Unit
+    override suspend fun submitLocalClear(clientId: String) = Unit
 }

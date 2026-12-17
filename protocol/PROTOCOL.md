@@ -539,12 +539,13 @@ X-Frame-Height: 540
 
 ---
 
-### 5.9 发起端本地提交（Android 悬浮批注层，无新增消息）
+### 5.9 发起端本地提交（Android 悬浮批注层 / PC 置顶批注层，无新增消息）
 
 发起端本地悬浮层**不是** WebSocket 会话，不经过 `hello` / 配对流程，但提交的标注与浏览器标注完全同构，复用现有消息类型与 `StrokeStore`：
 
 - 服务端为本地悬浮层保留固定 `clientId = "android-overlay"`（满足 `^[A-Za-z0-9_-]{8,64}$`），不占用 `clients` 列表；浏览器在 `hello` 中声明该 `clientId` 时，服务端会将其视为普通客户端并重新分配随机 `c-xxxxxxxx`，避免冒用本地身份或触发 `SUPERSEDED`；
 - 本地绘制 `draw_start` / `draw_move` / `draw_end`、撤销、清空分别写入与 WS 路径相同的状态机，`strokeId` 形如 `android-overlay-<序号>`；状态变更后向**全部**已认证 WS 客户端广播 `draw_relay`（`clientId = "android-overlay"`）、`undo_ack`（`clientId = "android-overlay"`）或 `clear_ack`（`by = "android-overlay"`），不新增消息字段；
+- PC 桌面透明置顶批注层使用固定 `clientId = "desktop-overlay"`（与 `android-overlay` 隔离），`strokeId` 前缀 `desktop-overlay-`；防冒用规则与 `android-overlay` 相同（`hello` 声明该 ID 时重新分配随机 `c-xxxxxxxx`），广播字段与撤销/清空语义一致；
 - 浏览器按普通标注渲染本地笔画；`undo` 语义仍为“只撤销自己（当前 WS clientId）最近一条已完成笔画”，因此浏览器不能撤销发起端本地笔画，发起端本地撤销也只影响自己的笔画；
 - `permission_update` 只限制 WS 客户端，不影响本地提交（见 5.6）；
 - 本地提交不受 64 KiB 单条消息上限约束（不经过 WS 帧），仍受笔画数与点数上限（`MAX_STROKES`、`MAX_POINTS_PER_STROKE`）、坐标裁剪与 `lineWidth ∈ {2,4,8}` 等状态机限制。
