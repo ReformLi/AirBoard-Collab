@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Android 13+：前台服务通知需要运行时动态申请 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- 预留：全屏悬浮批注层（第二阶段/后续阶段启用；Phase 1 不使用，详见 README Phase 3） -->
+    <!-- 全屏悬浮批注层（Phase 3-1 观看模式启用）：特殊权限，必须由用户在系统设置中手动开启，不静默申请 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application

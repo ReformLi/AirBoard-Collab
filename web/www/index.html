@@ -830,7 +830,7 @@
       // ===================================================================
       const CONFIG = Object.freeze({
         protocolVersion: 1,
-        pollIntervalMs: 200,
+        statusPollIntervalMs: 500,
         slowPollMs: 800,
         helloTimeoutMs: 5000,
         maxMessageBytes: 64 * 1024,
@@ -1843,7 +1843,7 @@
       }
 
       // ===================================================================
-      // 画面轮询：/frame.jpg
+      // 画面轮询：/status（轻量 JSON）+ 仅 frameSeq 变化时拉取 /frame.jpg
       // ===================================================================
       function setFrameNotice(text) {
         frameNotice = text;
@@ -1911,41 +1911,65 @@
       function startFramePolling() {
         stopFramePolling();
         const token = ++pollToken;
+        // 上次成功显示（或确认）的 frameSeq；null 表示尚未对齐，首轮必须拉取画面
+        let lastSeq = null;
 
         const tick = async () => {
           if (token !== pollToken) return;
-          let delay = CONFIG.pollIntervalMs;
+          let delay = CONFIG.statusPollIntervalMs;
           try {
             // 递归 setTimeout：上一轮结束后才安排下一轮，不并发重叠
-            const frameUrl = FRAME_TOKEN
-              ? '/frame.jpg?token=' + encodeURIComponent(FRAME_TOKEN)
-              : '/frame.jpg';
-            const response = await fetch(frameUrl, { cache: 'no-store', credentials: 'same-origin' });
+            // 先轮询 /status（JSON 小、开销低），frameSeq 未变化时跳过 /frame.jpg 请求
+            const statusResponse = await fetch('/status', { cache: 'no-store', credentials: 'same-origin' });
             if (token !== pollToken) return;
 
-            if (response.status === 200) {
-              const blob = await response.blob();
-              if (token !== pollToken) return;
-              if (blob.size === 0) {
-                setFrameNotice('画面数据为空，正在重试…');
-                markFrameUnavailable();
-                delay = CONFIG.slowPollMs;
-              } else {
-                applyFrameBlob(blob);
-                delay = CONFIG.pollIntervalMs;
-              }
-            } else if (response.status === 503) {
-              setFrameNotice('发起端已连接，等待画面…');
-              markFrameUnavailable();
-              delay = CONFIG.slowPollMs;
-            } else if (response.status === 403) {
-              setFrameNotice('画面令牌已失效，请刷新页面后重新配对…');
+            if (statusResponse.status !== 200) {
+              setFrameNotice('画面暂不可用（HTTP ' + statusResponse.status + '），正在重试…');
               markFrameUnavailable();
               delay = CONFIG.slowPollMs;
             } else {
-              setFrameNotice('画面暂不可用（HTTP ' + response.status + '），正在重试…');
-              markFrameUnavailable();
-              delay = CONFIG.slowPollMs;
+              const status = await statusResponse.json();
+              if (token !== pollToken) return;
+              const seq = Number(status && status.frameSeq) || 0;
+              const frameAvailable = !!(status && status.frameAvailable === true);
+
+              if (frameAvailable && lastSeq !== null && seq === lastSeq && frameReady) {
+                // 画面未变化：跳过 /frame.jpg 请求
+                delay = CONFIG.statusPollIntervalMs;
+              } else {
+                const frameUrl = FRAME_TOKEN
+                  ? '/frame.jpg?token=' + encodeURIComponent(FRAME_TOKEN)
+                  : '/frame.jpg';
+                const response = await fetch(frameUrl, { cache: 'no-store', credentials: 'same-origin' });
+                if (token !== pollToken) return;
+
+                if (response.status === 200) {
+                  const blob = await response.blob();
+                  if (token !== pollToken) return;
+                  if (blob.size === 0) {
+                    setFrameNotice('画面数据为空，正在重试…');
+                    markFrameUnavailable();
+                    delay = CONFIG.slowPollMs;
+                  } else {
+                    const headerSeq = Number(response.headers.get('X-Frame-Seq'));
+                    lastSeq = (Number.isFinite(headerSeq) && headerSeq > 0) ? headerSeq : seq;
+                    applyFrameBlob(blob);
+                    delay = CONFIG.statusPollIntervalMs;
+                  }
+                } else if (response.status === 503) {
+                  setFrameNotice('发起端已连接，等待画面…');
+                  markFrameUnavailable();
+                  delay = CONFIG.slowPollMs;
+                } else if (response.status === 403) {
+                  setFrameNotice('画面令牌已失效，请刷新页面后重新配对…');
+                  markFrameUnavailable();
+                  delay = CONFIG.slowPollMs;
+                } else {
+                  setFrameNotice('画面暂不可用（HTTP ' + response.status + '），正在重试…');
+                  markFrameUnavailable();
+                  delay = CONFIG.slowPollMs;
+                }
+              }
             }
           } catch (err) {
             if (token !== pollToken) return;

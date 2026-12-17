@@ -60,6 +60,18 @@ interface AirBoardServer {
     /** 当前标注状态流的只读视图（供发起端本地 Canvas 渲染浏览器标注）。 */
     val strokes: StateFlow<StrokeSnapshot>
 
+    /**
+     * 当前已认证的 WebSocket 客户端连接数（Phase 3-2 按需推帧：采集端据此判断是否有客户端在观看）。
+     * 连接通过 hello 认证后 +1，断开/被顶替/服务停止时减少；未启动时为 0。
+     */
+    val clientCount: StateFlow<Int>
+
+    /**
+     * 最近一次 `/status` 或 `/frame.jpg` HTTP 请求的时间（epoch 毫秒；`0` 表示尚未收到）。
+     * 用于判断“近期是否有人在看”，与 [clientCount] 一起决定无客户端时是否暂停采集。
+     */
+    fun lastHttpActivityEpochMs(): Long = 0L
+
     /** 标记屏幕共享是否进行中（由组合根在采集启动/停止时调用，仅影响 /status.sharing）。 */
     fun setSharing(sharing: Boolean)
 
@@ -160,6 +172,9 @@ class PlaceholderAirBoardServer : AirBoardServer {
     private val emptySnapshot = StrokeSnapshot(strokes = emptyList(), revision = 0L)
     private val _strokes = MutableStateFlow(emptySnapshot)
     override val strokes: StateFlow<StrokeSnapshot> = _strokes.asStateFlow()
+
+    /** 占位实现不接受 WS 连接，客户端数恒为 0；也不记录 HTTP 活动。 */
+    override val clientCount: StateFlow<Int> = MutableStateFlow(0)
 
     override fun setSharing(sharing: Boolean) {
         _status.value = _status.value.copy(sharing = sharing)

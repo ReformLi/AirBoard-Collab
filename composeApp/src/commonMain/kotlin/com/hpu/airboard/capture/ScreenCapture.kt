@@ -40,6 +40,15 @@ interface ScreenCapture {
 
     /** 返回当前最新一帧（没有则返回 null）；调用方不得长期持有并修改平台图像。 */
     fun latestFrame(): PlatformImage?
+
+    /**
+     * 采集节奏控制（Phase 3-2 按需推帧）：
+     * - [paused] 为 true 时暂停帧产出（不更新 [latestFrame]，但保留最后一帧，供恢复时对比）；
+     * - [minIntervalMs] 为两次接受新帧的最小间隔（毫秒），用于自适应降频（如 120ms / 500ms）。
+     *
+     * 默认空实现，仅供不关心节奏控制的测试替身使用；平台实现需保证线程安全、幂等。
+     */
+    fun setCaptureMode(paused: Boolean, minIntervalMs: Long) {}
 }
 
 /** 创建平台默认采集实现。 */

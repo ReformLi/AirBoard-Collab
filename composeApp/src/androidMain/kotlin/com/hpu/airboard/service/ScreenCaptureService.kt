@@ -17,6 +17,7 @@ import com.hpu.airboard.MainActivity
 import com.hpu.airboard.R
 import com.hpu.airboard.capture.AndroidScreenCapture
 import com.hpu.airboard.capture.CaptureStartResult
+import com.hpu.airboard.overlay.AndroidFloatingOverlay
 
 /**
  * 屏幕共享前台服务（`foregroundServiceType="mediaProjection"`）。
@@ -29,6 +30,10 @@ import com.hpu.airboard.capture.CaptureStartResult
  * 停止：首页「停止共享」或通知上的「停止」→ `stopService` → `onDestroy` 释放采集资源。
  * 系统结束投影（状态栏停止共享/权限被回收）由 MediaProjection.Callback.onStop 回调 `stopSelf()`。
  * 服务不返回 START_STICKY：进程被杀后 MediaProjection 授权已失效，必须由用户重新点击开始共享。
+ *
+ * 全屏悬浮批注层（Phase 3-1）：由本服务生命周期承载——共享中用户在首页主动开启后才附加窗口；
+ * 应用退到后台时服务存活、悬浮层保留；`onConfigurationChanged` 通知悬浮层随屏幕旋转/分辨率变化重新布局；
+ * `onDestroy`（用户停止共享或系统结束投影）统一移除悬浮层，避免标注残留。
  */
 class ScreenCaptureService : Service() {
 
@@ -106,9 +111,13 @@ class ScreenCaptureService : Service() {
         super.onConfigurationChanged(newConfig)
         // Android 14+ 由 MediaProjection.Callback.onCapturedContentResize 处理；旧版本在这里处理横竖屏切换
         AndroidScreenCapture.instance.resizeToDisplay(this)
+        // 悬浮批注层随屏幕旋转 / 分辨率变化重新布局并重绘（归一化坐标自动适配新方向）
+        AndroidFloatingOverlay.onDisplayChanged()
     }
 
     override fun onDestroy() {
+        // 停止共享 / 系统结束投影：先移除悬浮批注层，避免标注残留在屏幕上
+        AndroidFloatingOverlay.onSharingStopped()
         AndroidScreenCapture.instance.stopCaptureNow()
         runCatching { stopForegroundWithRemove() }
         super.onDestroy()

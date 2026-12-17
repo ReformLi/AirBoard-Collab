@@ -1,5 +1,6 @@
 package com.hpu.airboard.host
 
+import com.hpu.airboard.capture.createFrameChangeDetector
 import com.hpu.airboard.capture.createFrameEncoder
 import com.hpu.airboard.capture.createScreenCapture
 import com.hpu.airboard.server.KtorAirBoardServer
@@ -20,6 +21,7 @@ object AirBoardRuntime {
             capture = createScreenCapture(),
             encoder = createFrameEncoder(),
             scope = scope,
+            changeDetector = createFrameChangeDetector(),
         )
     }
 }

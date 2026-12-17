@@ -328,3 +328,9 @@ private fun NoticeRow(text: String, onDismiss: () -> Unit) {
         )
     }
 }
+
+/** Desktop 端不显示 Android 悬浮批注层入口（PC 桌面透明置顶批注层不在 Phase 3-1 范围内，后续批次评估）。 */
+@Composable
+actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
+    // Desktop 端为空实现
+}

@@ -56,7 +56,7 @@
 ### 3.2 传输策略
 
 - **第一阶段**：HTTP 轮询 JPEG（`/frame.jpg`）显示画面，WebSocket 承载标注信令；
-- **第二阶段**：静态屏幕按需推帧（变化检测、跳过不变帧、无客户端暂停采集）；
+- **第二阶段（已实现，Phase 3-2）**：静态屏幕按需推帧 —— 采集端 32×32 网格采样变化检测（仅变化才编码并递增 `frameSeq`）、连续无变化后自适应降频（约 8fps → 2fps，变化后 5 秒恢复窗口）、无 WS 客户端且 15 秒内无 `/status`/`/frame.jpg` 请求时暂停采集与编码（保留最后一帧）、浏览器每 500ms 轮询 `/status` 对比 `frameSeq` 仅在变化时拉取 `/frame.jpg`；详见 `docs/ARCHITECTURE.md` 第 11 节；
 - **后续**：评估 H.264 / WebRTC 低延迟推流，但不得破坏现有 JSON 标注协议。
 
 ### 3.3 跨平台复用策略
@@ -74,6 +74,7 @@
 
 ### 4.1 发起端通用能力（Android / PC）
 
+- **系统要求**：Android 8.0+（`minSdk 26`）可安装并使用屏幕共享、浏览器接收与标注回传；**全屏悬浮批注层自 Phase 3-2 子批次 0 起恢复为 Android 8.0（API 26）及以上全部支持**（不再按 Android 10 分流）。悬浮层**不使用 `FLAG_SECURE`**：悬浮层标注会被 `/frame.jpg` 采集，浏览器端会看到与本地渲染重合的标注（方案 A，当前已知设计；详见 `docs/ARCHITECTURE.md` 10.3）。
 - **启动共享与授权**
   - 首页提供「开始共享」按钮；
   - Android：唤起系统 `MediaProjection` 录屏授权弹窗；
@@ -93,9 +94,9 @@
   - Android：前台服务 + Android 14+ `foregroundServiceType="mediaProjection"`；
   - PC：后台运行、托盘/常驻通知或窗口最小化策略。
 - **标注渲染**
-  - 第一阶段：发起端应用内 Canvas 渲染浏览器回传的标注；
-  - 第二阶段：Android 全屏悬浮批注层；PC 桌面透明置顶层；
-  - 注意避免发起端采集到自己的标注层造成递归或重复画面，按平台处理。
+  - 第一阶段：发起端应用内 Canvas 渲染浏览器回传的标注（已完成）；
+  - 第二阶段：Android 全屏悬浮批注层 —— **Phase 3-1 已补全观看模式（Android 8.0 / API 26+ 全部支持；Phase 3-2 子批次 0 已恢复 Android 9 及以下支持）**（`SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 透明全屏悬浮层，`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` 触摸穿透；**已移除 `FLAG_SECURE`（实测 Android 9 / Android 15 模拟器均整屏黑屏），采用方案 A：接受悬浮层标注被 `/frame.jpg` 采集并在浏览器端二次渲染（视觉验证与本地 canvas 重合、无明显重影）**；首页“悬浮批注层”卡片在用户手动授权后提供开启 / 关闭 / 隐藏开关，停止共享或系统结束投影时自动移除；悬浮层上的触摸绘制与回传在后续批次）；PC 桌面透明置顶层为可选项，后续批次评估；
+  - 注意避免发起端采集到自己的标注层造成递归或重复画面，按平台处理（Android 8.0+ 统一采用方案 A：放弃 `FLAG_SECURE` 接受二次渲染 + 隐藏开关兜底；若要彻底去重可评估“web 端去重渲染”方案 B 见 `docs/WEB_DEDUP_DESIGN.md`；详见 `docs/ARCHITECTURE.md` 第 10 节）。
 
 ### 4.2 浏览器接收端（设备不限）
 
@@ -142,7 +143,7 @@
 | `FOREGROUND_SERVICE`                  | 前台服务保活               | 普通权限                       |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Android 14+ 媒体投影前台服务 | 必须与 `mediaProjection` 类型匹配 |
 | `POST_NOTIFICATIONS`                  | Android 13+ 前台服务通知   | 运行时动态申请                    |
-| `SYSTEM_ALERT_WINDOW`                 | 全屏悬浮批注层（第二阶段）        | 特殊权限，引导用户到系统设置开启           |
+| `SYSTEM_ALERT_WINDOW`                 | 全屏悬浮批注层（Phase 3-1 启用，观看模式；**Android 8.0+** 全部支持；不使用 `FLAG_SECURE`） | 特殊权限，引导用户到系统设置手动开启（不静默申请、不自动跳转）；API 25 及以下仅保留安全拒绝兜底（minSdk 26 下不可达） |
 
 ### PC 发起端权限
 
@@ -183,9 +184,9 @@
 
 ### Phase 3：悬浮/叠加批注与性能优化
 
-- Android 增加 `SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 全屏悬浮批注层；
+- Android 增加 `SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 全屏悬浮批注层（Phase 3-1 观看模式已实现，**Android 8.0+**；Phase 3-2 子批次 0 已恢复 Android 9 支持；不使用 `FLAG_SECURE`，方案 A 接受标注被采入 `/frame.jpg`）；
 - PC 增加桌面透明置顶批注层（可选）；
-- 静态屏幕按需推帧：变化检测、跳过不变帧、无客户端暂停采集、自适应检测频率；
+- 静态屏幕按需推帧（已实现，Phase 3-2：变化检测、跳过不变帧、自适应降频、无客户端暂停采集、浏览器端按 `frameSeq` 跳过 `/frame.jpg` 请求）；
 - 评估 H.264 / WebRTC 低延迟推流；
 - 完善工具栏、视觉设计与多设备适配；
 - 准备隐私政策、应用简介、签名与上架材料。
@@ -256,6 +257,8 @@ AirBoard-Collab/
 | `docs/DEVICE_TEST_CHECKLIST.md` | 真机与浏览器联调验收清单（顶部含回归脚本两种运行方式） |
 | `docs/PHASE1_ACCEPTANCE.md`     | Phase 1 验收记录（自动化证据 + 真机待测项） |
 | `docs/PHASE2_PLAN.md`           | Phase 2 验收项、实现任务清单与启动前置条件 |
+| `docs/PHASE3_ACCEPTANCE.md`     | Phase 3 验收记录（悬浮批注层实测、版本分流修复、方案 A 决策与视觉验证、Android 9 支持恢复） |
+| `docs/WEB_DEDUP_DESIGN.md`      | 长期方案设计：放弃 `FLAG_SECURE` 时 web 端去重渲染的协议候选与风险（仅设计，未实施） |
 
 ---
 

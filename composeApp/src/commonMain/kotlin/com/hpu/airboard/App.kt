@@ -41,16 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -64,22 +56,15 @@ import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.host.AirBoardController
 import com.hpu.airboard.host.AirBoardRuntime
 import com.hpu.airboard.host.AirBoardUiState
+import com.hpu.airboard.host.PlatformFloatingOverlayEntry
 import com.hpu.airboard.host.PlatformScreenSelector
 import com.hpu.airboard.host.PlatformSharingHints
 import com.hpu.airboard.host.rememberSharingHost
 import com.hpu.airboard.platform.createLocalNetworkInfo
 import com.hpu.airboard.platform.platformName
-import com.hpu.airboard.protocol.Stroke as BoardStroke
-import com.hpu.airboard.protocol.Tool
 import com.hpu.airboard.server.ServerState
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sin
 
 /** 设计令牌（与 docs/UI_DESIGN.md 第 1 节保持一致）。 */
 object AirBoardColors {
@@ -233,6 +218,9 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
 
                 // 平台差异提示：Desktop 显示 macOS 权限引导与 Windows 首次共享防火墙提示，Android 为空实现
                 PlatformSharingHints(isSharing = isRunning)
+
+                // 平台差异入口：Android 显示“悬浮批注层”卡片（权限引导 / 开启 / 隐藏 / 关闭），Desktop 为空实现
+                PlatformFloatingOverlayEntry(isSharing = isRunning, enabled = !uiState.busy)
 
                 AnnotationPreviewCard(
                     strokes = strokeSnapshot,
@@ -668,7 +656,7 @@ private fun RowDivider() {
 }
 
 @Composable
-private fun PrimaryButton(
+internal fun PrimaryButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -702,7 +690,7 @@ private fun PrimaryButton(
 }
 
 @Composable
-private fun SecondaryButton(
+internal fun SecondaryButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -813,101 +801,5 @@ private fun AnnotationPreviewCard(
             fontSize = 12.sp,
             lineHeight = 16.sp,
         )
-    }
-}
-
-/**
- * 单条笔画的 Canvas 绘制，语义对齐 `web/www/index.html` 的 `drawSingleStroke`：
- * - 坐标：point.x/point.y ∈ [0,1] 相对显示区宽高；
- * - 线宽：`max(1, lineWidth × (eraser ? 2 : 1) × scale)`，`scale = max(W,H) / 960`；
- * - pen/eraser：折线（圆角/圆头），单点或所有点重合时画半径 width/2 的圆点；
- * - rect：以首尾点为对角线的描边矩形，宽或高 ≥ 0.5px 才绘制；
- * - arrow：主线 + 两条与主线夹角 30° 的翼，翼长 `min(length×0.6, max(4×lineWidth,12)×scale)`，length ≥ 0.5px 才绘制；
- * - eraser：使用 `BlendMode.Clear`（依赖外层离屏合成层只擦标注）。
- */
-private fun DrawScope.drawBoardStroke(
-    stroke: BoardStroke,
-    boardWidth: Float,
-    boardHeight: Float,
-    scale: Float,
-) {
-    val points = stroke.points
-    if (points.isEmpty()) return
-    val isEraser = stroke.tool == Tool.ERASER
-    val referenceWidth = stroke.lineWidth * (if (isEraser) AppConfig.ERASER_WIDTH_MULTIPLIER else 1)
-    val width = max(1f, referenceWidth * scale)
-    val color = if (isEraser) Color.Black else AirBoardColors.Accent
-    val blend = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-    val strokeStyle = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-    when (stroke.tool) {
-        Tool.RECT -> {
-            val a = points.first()
-            val b = points.last()
-            val x = min(a.x, b.x) * boardWidth
-            val y = min(a.y, b.y) * boardHeight
-            val w = kotlin.math.abs(b.x - a.x) * boardWidth
-            val h = kotlin.math.abs(b.y - a.y) * boardHeight
-            if (w >= 0.5f || h >= 0.5f) {
-                drawRect(
-                    color = color,
-                    topLeft = Offset(x, y),
-                    size = Size(w, h),
-                    style = strokeStyle,
-                    blendMode = blend,
-                )
-            }
-        }
-
-        Tool.ARROW -> {
-            val a = points.first()
-            val b = points.last()
-            val x0 = a.x * boardWidth
-            val y0 = a.y * boardHeight
-            val x1 = b.x * boardWidth
-            val y1 = b.y * boardHeight
-            val length = hypot(x1 - x0, y1 - y0)
-            if (length >= 0.5f) {
-                val angle = atan2(y1 - y0, x1 - x0)
-                val headLength = min(length * 0.6f, max(4f * stroke.lineWidth, 12f) * scale)
-                val mainPath = Path().apply {
-                    moveTo(x0, y0)
-                    lineTo(x1, y1)
-                }
-                drawPath(path = mainPath, color = color, style = strokeStyle, blendMode = blend)
-
-                val wingSpread = (PI / 6.0).toFloat()
-                val headPath = Path().apply {
-                    for (sign in floatArrayOf(-1f, 1f)) {
-                        val wingAngle = angle + sign * wingSpread
-                        moveTo(x1, y1)
-                        lineTo(x1 - headLength * cos(wingAngle), y1 - headLength * sin(wingAngle))
-                    }
-                }
-                drawPath(path = headPath, color = color, style = strokeStyle, blendMode = blend)
-            }
-        }
-
-        Tool.PEN, Tool.ERASER -> {
-            val first = points.first()
-            val collapsed = points.all { it == first }
-            if (points.size == 1 || collapsed) {
-                drawCircle(
-                    color = color,
-                    radius = width / 2f,
-                    center = Offset(first.x * boardWidth, first.y * boardHeight),
-                    blendMode = blend,
-                )
-            } else {
-                val path = Path().apply {
-                    moveTo(first.x * boardWidth, first.y * boardHeight)
-                    for (i in 1 until points.size) {
-                        val p = points[i]
-                        lineTo(p.x * boardWidth, p.y * boardHeight)
-                    }
-                }
-                drawPath(path = path, color = color, style = strokeStyle, blendMode = blend)
-            }
-        }
     }
 }

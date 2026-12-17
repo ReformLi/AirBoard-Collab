@@ -35,6 +35,9 @@ class DesktopScreenCapture : ScreenCapture {
     companion object {
         internal val instance: DesktopScreenCapture by lazy { DesktopScreenCapture() }
         private const val CAPTURE_INTERVAL_MS = 120L
+
+        /** 暂停期间检查是否恢复的轮询间隔（毫秒）。 */
+        private const val PAUSED_POLL_INTERVAL_MS = 100L
     }
 
     private data class CaptureTarget(
@@ -51,6 +54,13 @@ class DesktopScreenCapture : ScreenCapture {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var captureJob: Job? = null
+
+    /** Phase 3-2：无客户端暂停（跳过 Robot 抓屏）与自适应最小帧间隔。 */
+    @Volatile
+    private var capturePaused: Boolean = false
+
+    @Volatile
+    private var minFrameIntervalMs: Long = CAPTURE_INTERVAL_MS
 
     override suspend fun start(): CaptureStartResult = startForScreen(null)
 
@@ -75,8 +85,15 @@ class DesktopScreenCapture : ScreenCapture {
             }
             val robot = Robot()
             captureJob?.cancel()
+            capturePaused = false
+            minFrameIntervalMs = CAPTURE_INTERVAL_MS
             captureJob = scope.launch {
                 while (isActive) {
+                    // 无客户端暂停期间不抓屏、不分配/编码新帧，仅低频检查是否恢复
+                    if (capturePaused) {
+                        delay(PAUSED_POLL_INTERVAL_MS)
+                        continue
+                    }
                     try {
                         val image = captureFrame(robot, target)
                         latest = PlatformImage(image)
@@ -87,7 +104,7 @@ class DesktopScreenCapture : ScreenCapture {
                         )
                         break
                     }
-                    delay(CAPTURE_INTERVAL_MS)
+                    delay(minFrameIntervalMs.coerceAtLeast(1L))
                 }
             }
             _state.value = CaptureState.Running
@@ -105,11 +122,18 @@ class DesktopScreenCapture : ScreenCapture {
     override suspend fun stop() {
         captureJob?.cancel()
         captureJob = null
+        capturePaused = false
+        minFrameIntervalMs = CAPTURE_INTERVAL_MS
         latest = null
         _state.value = CaptureState.Stopped
     }
 
     override fun latestFrame(): PlatformImage? = latest
+
+    override fun setCaptureMode(paused: Boolean, minIntervalMs: Long) {
+        capturePaused = paused
+        minFrameIntervalMs = minIntervalMs.coerceAtLeast(1L)
+    }
 
     /** 解析目标屏：`screen-<index>` → 对应设备；null/越界时回退到系统主屏（再回退首屏）。 */
     private fun resolveTarget(screenId: String?): CaptureTarget? {

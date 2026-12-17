@@ -173,6 +173,28 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 - **共享中关闭窗口确认（三选项）**：系统标题栏关闭触发（`Window.onCloseRequest`），共享中弹出 Material3 对话框（`surface` 底、`radiusLg`）：标题“正在共享屏幕”（`section` 16/22，600），正文“关闭窗口时可以选择：最小化到托盘（共享继续运行）、停止共享并退出，或取消。”（`body` 14/20，`textMuted`）；操作区依次为 `accent`“最小化到托盘”（默认主按钮，仅托盘可用时显示）、`danger`“停止共享并退出”、`text`“取消”。托盘不可用时隐藏“最小化到托盘”，正文改为“关闭窗口将停止共享，确定退出？”，仅保留“停止共享并退出 / 取消”。停止期间“停止共享并退出”文案变为“正在停止…”，按钮禁用。未共享时关闭窗口不弹窗、直接退出。
 - **托盘图标与菜单（批次 3）**：托盘图标为 32×32 程序绘制图标（深色圆角底 + `accent` 圆角内块 + 白色“A”）；macOS 由系统适配为单色模板图标，Windows/Linux 显示原色。菜单项依次为“显示主窗口”/“停止共享”/“退出”，分隔线分组；“停止共享”仅在共享中可用（未共享禁用），双击托盘图标等同“显示主窗口”。托盘“停止共享”后若窗口隐藏会恢复窗口并在底部居中显示 2.4s 的 `surfaceRaised` 底 + 1px `border` + `radiusMd` 提示“已停止共享”（`body` 13/18、`textPrimary`，不新增令牌）。托盘不可用时不显示托盘图标，关窗退化为两选项。
 
+### 2.5 Android 悬浮批注层入口与观看模式（Phase 3-1，仅 Android 显示；Desktop 为空实现）
+
+> 只复用第 1 节既有令牌，不新增颜色/字号。入口通过 `commonMain/host/PlatformSharingControls.kt` 的 expect composable `PlatformFloatingOverlayEntry` 隔离；状态与文案由 commonMain 纯函数 `floatingOverlayEntryUi` 统一计算（单测见 `FloatingOverlayUiTest`）。
+
+**入口卡片位置**：首页主状态卡片下方、`PlatformSharingHints` 之后、标注预览卡片之前。卡片样式与状态卡片一致（`surface` 底、`radiusLg` 20px、1px `border`、内边距 20dp）；标题“悬浮批注层”（`section` 15sp/600、`textPrimary`），右上角状态文字（`caption` 12sp、500）：`不支持` / `未授权` / `未开启`（`textMuted`）、`显示中`（`success`）、`已隐藏`（`warning`）。
+
+| 状态 | 触发条件 | 说明文案（`body` 13/19、`textMuted`） | 主按钮 | 其他控件 |
+| --- | --- | --- | --- | --- |
+| 不支持 `UNSUPPORTED` | 低于 Android 8.0（API ≤ 25；minSdk 26 后实际不可达，仅保留安全兜底；`isFloatingOverlaySupported` 为 false） | “当前系统版本低于 Android 8.0，不支持悬浮批注层；共享、浏览器访问与标注回传不受影响。” | **不显示按钮**（`primaryEnabled=false`，避免与“不支持”文案并置造成可操作误解） | 无 |
+| 未授权 `NEED_PERMISSION` | `Settings.canDrawOverlays == false` | “需要悬浮窗权限：点击下方按钮前往系统设置，手动允许“显示在其他应用上层”后返回即可。” | Primary「去系统设置开启」（始终可点；点击跳转 `ACTION_MANAGE_OVERLAY_PERMISSION` 带包名，**不自动跳转**） | 无 |
+| 未开启 `WAITING_FOR_SHARING` | 已授权、未共享（或启动/停止中不可交互） | “开始共享后可开启全屏悬浮批注层，浏览器标注将实时叠加显示在当前屏幕上。” | Primary「开启悬浮批注层」（禁用） | 无 |
+| 未开启 `READY_TO_SHOW` | 已授权、共享中、悬浮层未开启 | “开启后以全透明悬浮层显示浏览器回传的标注，可随时隐藏或关闭。” | Primary「开启悬浮批注层」（busy 时禁用） | 无 |
+| 显示中 `ACTIVE` | 悬浮层已开启且未被隐藏 | “悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。” | Secondary「关闭悬浮批注层」（busy 时禁用） | “隐藏悬浮层” Switch（默认**关**） |
+| 已隐藏 `HIDDEN` | 悬浮层已开启且用户打开“隐藏悬浮层” | “悬浮批注层已隐藏：屏幕上不显示标注，录屏画面也不含标注。” | Secondary「关闭悬浮批注层」（busy 时禁用） | “隐藏悬浮层” Switch（开） |
+
+- **版本支持（Phase 3-2 子批次 0 恢复）**：支持阈值已恢复为 `FLOATING_OVERLAY_MIN_API = 26`（Android 8.0，与 minSdk 一致），Android 9（API 28）及 Android 8.0/8.1（API 26/27）均走正常入口（未授权 / 未开启 / 显示中 / 已隐藏）；`UNSUPPORTED` 仅作为 API < 26 的安全兜底保留。
+- **采集隔离（方案 A，已决策）**：悬浮层 **不使用 `FLAG_SECURE`**；悬浮层上的标注会被 `MediaProjection` 采进 `/frame.jpg`，浏览器页面中本地 canvas 与画面中的标注重叠显示（视觉验证位置重合、无明显重影，详见 `docs/ARCHITECTURE.md` 10.3）。
+- **隐藏悬浮层开关（不默认启用）**：仅在 `ACTIVE` / `HIDDEN` 显示。左侧两行：`label` 13sp“隐藏悬浮层” + `caption` 12/16 `textMuted`“开启后隐藏悬浮层：屏幕上不显示标注，采集画面不含标注（默认关闭）”；右侧 Material3 `Switch`，配色同首页“浏览器标注”开关。打开后悬浮层视图置为 `GONE`（不销毁窗口与标注订阅），关闭后恢复显示。
+- **错误 / 提示文案**：未授权直接触发开启、`addView` 失败或系统设置页无法打开时，卡片说明文案下方显示一行 `warning` 色 12sp/17 提示（如“尚未授予悬浮窗权限…”“无法显示悬浮批注层：…”），成功操作或授权刷新后清除；不弹窗、不崩溃、不裸异常堆栈。
+- **权限刷新**：用户从系统设置页返回后由 `MainActivity.onResume` 重新检查权限并刷新卡片状态（自动从“未授权”变为“未开启”）；权限在悬浮层显示期间被收回时，悬浮层自动移除、卡片恢复“未授权”。
+- **观看模式悬浮层视觉**：窗口完全透明（`PixelFormat.TRANSLUCENT`、无背景、无圆角卡片底）、**无任何 chrome**（不显示标题/按钮/提示/水印/边框），不拦截触摸（`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`，触摸穿透到底下应用）；只绘制浏览器回传的标注：pen / rect / arrow 使用 `accent`（#FF6B35）圆头圆角描边，eraser 仅擦除本层（不擦穿下方画面），坐标与线宽语义与浏览器画布、首页标注预览完全一致。观看模式下不提供任何悬浮层内交互控件（绘制模式与工具栏在下一批设计）。
+
 ---
 
 ## 3. 浏览器接收端布局

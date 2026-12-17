@@ -61,7 +61,16 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
     private var screenWidth: Int = 0
     private var screenHeight: Int = 0
     private var screenDensityDpi: Int = 0
+    @Volatile
     private var lastAcceptedMs: Long = 0L
+
+    /** Phase 3-2：无客户端暂停时跳过位图拷贝；降频时按最小间隔丢弃多余帧。 */
+    @Volatile
+    private var capturePaused: Boolean = false
+
+    @Volatile
+    private var minFrameIntervalMs: Long = MIN_FRAME_INTERVAL_MS
+
     private var onSystemStop: (() -> Unit)? = null
 
     /**
@@ -203,6 +212,18 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
 
     override fun latestFrame(): PlatformImage? = latest
 
+    override fun setCaptureMode(paused: Boolean, minIntervalMs: Long) {
+        synchronized(lock) {
+            val wasPaused = capturePaused
+            capturePaused = paused
+            minFrameIntervalMs = minIntervalMs.coerceAtLeast(1L)
+            if (wasPaused && !paused) {
+                // 恢复后立即接受第一帧，不等上一个间隔
+                lastAcceptedMs = 0L
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------
     // 内部实现
     // ------------------------------------------------------------------------
@@ -266,8 +287,10 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
         } ?: return
         try {
             if (_state.value !is CaptureState.Running) return
+            // 无客户端暂停 / 低频自适应：直接丢弃多余帧，避免整屏位图分配与拷贝
+            if (capturePaused) return
             val now = SystemClock.elapsedRealtime()
-            if (lastAcceptedMs != 0L && now - lastAcceptedMs < MIN_FRAME_INTERVAL_MS) return
+            if (lastAcceptedMs != 0L && now - lastAcceptedMs < minFrameIntervalMs) return
             lastAcceptedMs = now
 
             val plane = image.planes[0]
@@ -328,6 +351,8 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
         screenWidth = 0
         screenHeight = 0
         lastAcceptedMs = 0L
+        capturePaused = false
+        minFrameIntervalMs = MIN_FRAME_INTERVAL_MS
     }
 
     private fun resolveDisplaySize(context: Context): Triple<Int, Int, Int> {

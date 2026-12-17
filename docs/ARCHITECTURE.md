@@ -91,8 +91,10 @@ composeApp/src/
 | 屏幕采集 | `interface ScreenCapture`（`state: StateFlow<CaptureState>`、`suspend start()`、`suspend stop()`、`latestFrame()`）+ `expect fun createScreenCapture(): ScreenCapture` | `AndroidScreenCapture`：MediaProjection + VirtualDisplay + ImageReader(RGBA_8888)，由前台服务 `ScreenCaptureService` 持有；含系统停止回调与尺寸变化重建 | `DesktopScreenCapture`：AWT `Robot` 定时抓取主屏（headless 返回 Failure） | **已实现** |
 | 平台图像 | `expect class PlatformImage` | 包装 `android.graphics.Bitmap` | 包装 `java.awt.image.BufferedImage` | **已实现** |
 | JPEG 编码 | `interface FrameEncoder { fun encodeJpeg(image, quality = 65, maxLongEdge = 960): EncodedJpeg? }` + `expect fun createFrameEncoder(): FrameEncoder` | `AndroidFrameEncoder`：最长边 ≤ 960 等比缩放 + `Bitmap.compress(JPEG, quality)` | `DesktopFrameEncoder`：`Graphics2D` 双线性缩放 + `ImageIO` JPEG 写入（显式质量） | **已实现** |
+| 变化检测 | `interface FrameChangeDetector { fun hasSignificantChange(previous: PlatformImage, current: PlatformImage): Boolean }` + `expect fun createFrameChangeDetector()`（`capture/FrameChangeDetector.kt`）；网格采样纯逻辑 `GridFrameChangeDetector`（commonMain） | `AndroidFrameChangeDetector`：`Bitmap.getPixel` 32×32 网格采样 | `DesktopFrameChangeDetector`：`BufferedImage.getRGB` 32×32 网格采样 | **已实现（Phase 3-2）** |
 | 网络端口探测 | `expect fun probeTcpPortAvailable(host, port)` / `probeTcpConnect(host, port, timeoutMs)`（`platform/PortProbe.kt`） | `ServerSocket.bind` 预探测 + `Socket.connect` 确认监听 | 同构 JVM 实现 | **已实现** |
 | 共享宿主 | `interface SharingHost` + `@Composable expect fun rememberSharingHost()`（`host/SharingHost.kt`） | `SharingHost.android.kt`：`RequestPermission`（POST_NOTIFICATIONS）+ `StartActivityForResult`（MediaProjection 授权）+ 启动前台服务 | `SharingHost.desktop.kt`：直接调用桌面采集 | **已实现** |
+| 悬浮批注层入口 | `@Composable expect fun PlatformFloatingOverlayEntry(isSharing, enabled)`（`host/PlatformSharingControls.kt`）；状态/文案纯函数 `floatingOverlayEntryUi`、版本判断 `isFloatingOverlaySupported(apiLevel)` 与窗口类型 `floatingOverlayWindowType(apiLevel)`（`host/FloatingOverlayUi.kt`） | `host/PlatformFloatingOverlayEntry.android.kt`：悬浮批注层卡片（不支持 / 权限引导 / 开启 / 隐藏 / 关闭）+ `overlay/AndroidFloatingOverlay.kt` 窗口控制器（Android 8.0 / API 26+ 启用，低于 API 26 安全拒绝兜底） | 空实现（PC 透明置顶批注层不在 Phase 3-1 范围） | **已实现（Phase 3-1 观看模式；Phase 3-2 子批次 0 恢复 Android 8.0+）** |
 | 平台时钟 | `expect fun currentEpochMs(): Long`（`platform/PlatformClock.kt`） | `System.currentTimeMillis()` | `System.currentTimeMillis()` | **已实现** |
 | 局域网信息 | `expect interface LocalNetworkInfo`（`localIpv4Addresses()`、`primaryIpv4Address()`、`deviceName()`）+ `expect fun createLocalNetworkInfo()` | 枚举 `NetworkInterface` 的非回环 IPv4；`deviceName()` 返回 `Build.MODEL` | 同样的 IPv4 枚举；`deviceName()` 返回主机名/`COMPUTERNAME` | **已实现** |
 | 平台名称 | `expect val platformName: String` | `"Android"` | `"Desktop JVM"` | **已实现** |
@@ -254,7 +256,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | 屏幕采集/编码 | Android：前台服务 `ScreenCaptureService`（`mediaProjection` 类型，先 `startForeground` 再创建 MediaProjection）+ `AndroidScreenCapture` + `AndroidFrameEncoder`；Desktop：`java.awt.Robot` + `ImageIO`（Phase 2 预实现） | 无客户端暂停采集尚未实现，帧管线恒定约 8fps 轮询编码 |
 | Ktor 服务与路由 | 已实现：`commonMain/server/KtorAirBoardServer.kt`（CIO），端口 8080..8099 顺序探测避让、HTTP `/`、`/index.html`、`/frame.jpg?token=…`、`/status`、WS `/ws` 会话闭环、同 IP 认证限流、单条消息 ≤ 64 KiB | 页面内嵌与校验 | 页面内嵌由 Gradle 任务 `generateWebAssets` 从 `web/www/index.html` 生成 `WebAssets.kt`；构建期对页面内联 `<script>` 执行 `node --check` 语法校验（无 node 时仅警告跳过） |
 | `/frame.jpg` 鉴权 | 页面级一次性令牌（`FrameTokenStore`）：`GET /` 签发 48 位 hex 并内联进页面；缺失/错误令牌 403；无帧 503 | 已在 `protocol/PROTOCOL.md` 第 2.1 节登记为“新增约定” |
-| 发起端标注 Canvas | 已实现：`AnnotationPreviewCard` 订阅 `StrokeSnapshot`，按浏览器同款归一化坐标/线宽规则绘制 pen/rect/arrow/eraser；`CompositingStrategy.Offscreen` + `BlendMode.Clear` 实现橡皮擦 | 仅应用内预览，不进入被采集帧；全屏悬浮层留待 Phase 3 |
+| 发起端标注 Canvas | 已实现：`AnnotationPreviewCard` 订阅 `StrokeSnapshot`，按浏览器同款归一化坐标/线宽规则绘制 pen/rect/arrow/eraser；`CompositingStrategy.Offscreen` + `BlendMode.Clear` 实现橡皮擦 | 仅应用内预览，不进入被采集帧；几何规划已抽到 `core/BoardStrokeRenderer.kt` 与 Android 悬浮批注层共用；悬浮层见第 10 节 |
 | 浏览器接收端 | 已实现单文件页面，适配页面令牌（403 提示令牌失效需刷新） | 待真机/多浏览器联调 |
 | 回归脚本 | `protocol/relay-regression.js` 在真实 `KtorAirBoardServer` 上基础 8 项 + `--edges` 6 项边界全部通过（经 `desktopTest` 门控用例或独立 `npm run regression`） | 依赖 `ws`（`protocol/node_modules` 不入库；`protocol/package-lock.json` 已入库锁定版本） |
 | 自动化测试 | `:composeApp:desktopTest` 共 43 项（6+14+9+4+4+6）全绿，`:composeApp:assembleDebug` 成功 | 证据见 `docs/PHASE1_ACCEPTANCE.md`（含补充边界记录）；回归脚本含基础 8 项与 `--edges` 6 项 |
@@ -300,3 +302,170 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 - `web/www/index.html` 不新增 PC 专属分支，浏览器端不区分发起端平台；
 - Android 侧采集、前台服务与 UI 行为不因 Phase 2 改动而回归；
 - 桌面端“点击「开始共享」即开始采集”（无系统录屏授权弹窗的差异需在 UI 文案说明，不得静默采集）。
+
+---
+
+## 10. Phase 3-1：Android 全屏悬浮批注层（观看模式）
+
+> 目标：共享期间在当前屏幕上叠加一层**完全透明、无 chrome** 的悬浮批注层，实时显示浏览器回传的标注；本批只做基础架构 + 观看模式，悬浮层触摸绘制与回传留待下一批。
+
+### 10.1 模块与职责
+
+| 组件 | 位置 | 职责 |
+| --- | --- | --- |
+| `BoardStrokeRenderer` | `commonMain/core/BoardStrokeRenderer.kt` | 纯 Kotlin 几何规划：归一化坐标/线宽 → 像素图元（Polyline/Dot/Rect），统一 pen/rect/arrow/eraser 语义与 0.5px 阈值；Compose 与 Android 共用同一份输出 |
+| `BoardStrokeDrawing.kt` | `commonMain/BoardStrokeDrawing.kt` | Compose `DrawScope` 适配层：把规划图元落到应用内 Canvas（`BlendMode.Clear` 擦除） |
+| `FloatingOverlayUi.kt` | `commonMain/host/FloatingOverlayUi.kt` | 纯逻辑：入口卡片状态/文案（`floatingOverlayEntryUi`）、版本支持判断（`FLOATING_OVERLAY_MIN_API=26`、`isFloatingOverlaySupported(apiLevel)`）、窗口类型策略（`floatingOverlayWindowType(apiLevel)`：API 26+ 一律 `APPLICATION_OVERLAY`）、窗口标志策略（`floatingOverlayWindowFlags(apiLevel)`，`secure` 恒为 false）与 30fps 重绘节流（`FloatingOverlayRefresh`） |
+| `PlatformFloatingOverlayEntry` | `commonMain/host/PlatformSharingControls.kt`（expect） | 平台差异入口：Android 显示卡片；Desktop 空实现 |
+| `PlatformFloatingOverlayEntry.android.kt` | `androidMain/host/` | 卡片渲染与点击转发（去系统设置 / 开启 / 关闭 / 隐藏开关），只读 `AndroidFloatingOverlay.state`；状态为 `UNSUPPORTED` 时只展示“不支持”与说明文案，不渲染开启按钮 |
+| `AndroidFloatingOverlay` | `androidMain/overlay/AndroidFloatingOverlay.kt` | 进程级控制器：版本判断（低于 API 26 安全拒绝兜底）、权限检查、`WindowManager.addView/removeView`、布局参数、收集 `strokes` 流并限流刷新、旋转重排、停止共享清理、设置页跳转 `openOverlaySettings` |
+| `BoardOverlayView` | `androidMain/overlay/BoardOverlayView.kt` | 透明全屏自绘 `View`：按 `StrokeSnapshot` 用 `android.graphics.Canvas` + `Paint(ROUND)` 绘制；eraser 用 `PorterDuff.Mode.CLEAR` + `saveLayer` 仅擦本层 |
+| `ScreenCaptureService` | `androidMain/service/ScreenCaptureService.kt` | 生命周期宿主：`onConfigurationChanged` → `onDisplayChanged()`；`onDestroy`（用户停止共享或系统结束投影）→ `onSharingStopped()` 自动移除悬浮层 |
+| `MainActivity` | `androidMain/MainActivity.kt` | `onResume` → `refreshPermission()`：从系统设置页返回后刷新授权状态（不自动跳转、不静默申请） |
+
+### 10.2 窗口类型与布局参数
+
+| 项 | 取值 | 说明 |
+| --- | --- | --- |
+| 窗口类型 | API 26+ 一律 `TYPE_APPLICATION_OVERLAY`（含 API 26/27）；仅 API < 26（minSdk 26 下不可达）回退 `TYPE_PHONE` | 需 `SYSTEM_ALERT_WINDOW`（`Settings.canDrawOverlays` 为 true 才允许 `addView`）；`TYPE_PHONE` 在 Android 8.0+ 对 targetSdk ≥ 26 的应用会抛 `BadTokenException`，故 API 26/27 也必须用 `TYPE_APPLICATION_OVERLAY`（纯函数 `floatingOverlayWindowType`） |
+| 尺寸 | `MATCH_PARENT × MATCH_PARENT`，`gravity = TOP or START` | 覆盖整个显示区，含状态栏/导航栏/挖孔 |
+| 全屏标志 | `FLAG_LAYOUT_IN_SCREEN`、`FLAG_LAYOUT_NO_LIMITS`、`PixelFormat.TRANSLUCENT`；API 28+ `layoutInDisplayCutoutMode`（API 30+ `ALWAYS`，28–29 `SHORT_EDGES`）；API 30+ `fitInsetsTypes = 0` | 完全透明、不受系统栏/输入法裁剪 |
+| 触摸/焦点 | `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` | 观看模式不拦截系统触摸，事件穿透到底下应用；绘制模式（下一批）再按需切换 |
+| 硬件加速 | `FLAG_HARDWARE_ACCELERATED` | 提升整层重绘性能 |
+| 采集隔离 | **不使用 `FLAG_SECURE`**（方案 A：接受悬浮层标注被采集进 `/frame.jpg`，浏览器端二次渲染） | 见 10.3 与 10.7 |
+
+### 10.3 与 MediaProjection 采集的隔离方式（避免采集到自己的标注层）
+
+**已放弃的历史方案：悬浮层 `FLAG_SECURE`（原“方案 A”）。**
+- 原设想：带 `FLAG_SECURE` 的窗口不参与截屏/录屏合成，悬浮层上的标注不会被采集进 `/frame.jpg`。
+- **实测结论（两个环境均整屏黑屏）**：
+  - Android 9 真机 `HUAWEI HWI-AL00`（EMUI 9.1.0.219，Android 9 / API 28，1080×2160）：开启悬浮层后 MediaProjection 采集到的**整个画面变黑**（`/frame.jpg` 约 3 KB，平均像素 ≈ (0.1, 0.1, 0.1)，仅状态栏残留少量像素），`screencap` 报 `SurfaceFlinger: FB is protected: PERMISSION_DENIED` 且输出 0 字节；开启前后/标注前后帧 diff = 0；把视图置 `GONE` 后恢复（约 26 KB），再次显示又变黑。
+  - Android 15 模拟器 MuMu（API 35，900×1600）：开启悬浮层后 `/frame.jpg` 仍几乎全黑（5,731 字节，平均像素 ≈ (1.2, 0.6, 0.5)），隐藏后恢复（29,914 字节，平均像素 ≈ (27.0, 26.8, 33.6)）。
+- 结论：`FLAG_SECURE` 保护作用于**整屏合成**而非仅排除悬浮层窗口，`FLAG_SECURE` 无法用于“只隔离标注层”，在 Android 10+ 上同样不可用。
+
+**现行方案 A（2026-12-17 用户决策，已实施）：移除 `FLAG_SECURE`，接受二次渲染。**
+- 决策：**放弃 `FLAG_SECURE`**，让所有支持悬浮层的版本（Android 8.0 / API 26+，子批次 0 起含 Android 9）恢复正常采集与显示；悬浮层上的标注会被 `MediaProjection` 采进 `/frame.jpg`，浏览器页面中会出现“本地 canvas 立即渲染的标注”与“约 250ms 后随 `/frame.jpg` 到达的同一标注”叠在一起（二次渲染）。
+- 协议零改动：不新增 `/status` 字段、HTTP 头或 WS 消息；浏览器绘制流程不变（本地 canvas 立即反馈）。
+- 视觉验证（MuMu Android 15 模拟器，在系统桌面下仅悬浮层显示标注，浏览器真实页面绘制矩形 0.2–0.8 × 0.3–0.72，线宽 4）：
+  - 归一化包围盒：本地 canvas (0.196, 0.298) – (0.804, 0.723)；`/frame.jpg` (0.193, 0.294) – (0.822, 0.725)（右边界差值为 JPEG/阈值噪声）；
+  - 位置重合：本地标注像素 100% 落在采集帧标注 2px 膨胀范围内，采集帧标注 99.7% 落在本地标注 2px 膨胀范围内（原始 IoU 0.73，差异主要为 JPEG 边缘）；
+  - 线宽：本地 canvas 竖边 3px（换算到 540×960 画面约 4.6px），采集帧竖边 6px（含 JPEG 光晕，实际笔画约 4px），无可见加粗/重影；
+  - 结论：**方案 A 视觉可接受**，未调整浏览器本地 canvas 线宽（无需 0.95 倍补偿）；不再需要进入方案 B。
+- 已知副作用：浏览器端标注显示依赖本地 canvas + 采集帧两条路径，若两条路径渲染样式未来出现差异（笔触、lineWidth 缩放、橡皮擦语义），可能出现轻微“跳变”；`/frame.jpg` 上的标注为 540×960 JPEG（放大到页面尺寸），清晰度略低于本地 canvas 矢量绘制，快速绘制时约 250ms 内先看到本地标注、随后画面刷新为含标注帧，位置一致无明显位移。
+- 兜底：仍保留“隐藏悬浮层”开关（原方案 C）：用户一键隐藏后 `BoardOverlayView` 置为 `View.GONE`，屏幕上不显示标注，采集画面自然不含标注；不自动启用，隐藏/恢复不销毁窗口与 `strokes` 订阅。
+
+**方案 B（备选，未实施）：协议扩展去重。**
+- 若未来需要彻底消除二次渲染（例如视觉验收不可接受），可新增 `/status` 字段或响应头由 web 端识别“标注已在画面中”并跳过本地绘制；候选方案、一致性与风险见 `docs/WEB_DEDUP_DESIGN.md`（**仅文档，未实施**）。
+
+**API 34 备注：**`MediaProjectionConfig` 仅提供“共享整个屏幕 / 共享单个应用”两种范围选择，公开 API 不提供“排除本应用 overlay 窗口”的独立能力。
+
+### 10.4 渲染与性能
+
+- 数据源：`AirBoardRuntime.controller.strokes`（`StateFlow<StrokeSnapshot>`，由 WS 广播/快照驱动），与发起端应用内 Canvas 完全同源；
+- 几何：每条笔画经 `BoardStrokeRenderer.plan` 生成像素图元，坐标相对悬浮层视图宽高（= 整个显示区），与 MediaProjection 全屏帧 1:1 对齐；`scale = max(W,H)/960`；
+- 重绘策略：**整层重绘 + 限流 30fps**（`FloatingOverlayRefresh.MIN_INTERVAL_MS = 33ms`）：收集到新 `revision` 后若距上次重绘不足 33ms 先 `delay`，等待结束后取最新快照；`revision` 未变化不重绘；相同快照引用不 `invalidate`；
+- 资源隔离：绘制只在主线程 `invalidate/onDraw`；采集在 `AirBoardCapture` HandlerThread、编码在 `Dispatchers.Default`，三者无共享锁，不存在与采集线程竞争；
+- eraser：存在 eraser 笔画时 `canvas.saveLayer` 隔离离屏层 + `PorterDuff.Mode.CLEAR` 仅擦标注层，不擦穿下方屏幕；无 eraser 时直接绘制。
+
+### 10.5 生命周期与共享状态联动
+
+| 事件 | 行为 |
+| --- | --- |
+| 共享开始（服务运行） | 首页入口按钮可用（“开启悬浮批注层”），**不自动展示**悬浮层 |
+| 用户点击“开启悬浮批注层” | `AndroidFloatingOverlay.show`：校验权限 → `addView` 全屏透明窗口（无 `FLAG_SECURE`）→ 开始收集 `strokes`；失败时在卡片上显示明确原因，不崩溃 |
+| 应用退到后台 / Activity 销毁 | 窗口使用 `applicationContext` 附加到 `WindowManager`，与服务同生命周期，悬浮层保留，浏览器可继续标注并实时显示 |
+| 停止共享（首页/通知）或系统结束投影 | `ScreenCaptureService.onDestroy` → `AndroidFloatingOverlay.onSharingStopped()` 移除悬浮层并重置状态；系统结束投影时首页同时显示既有提示“屏幕共享已停止” |
+| 低于 Android 8.0（API ≤ 25） | `isFloatingOverlaySupported(apiLevel)` 返回 false（minSdk 26 下实际不可达，仅保留安全兜底）：状态 `supported=false`，入口卡片展示 `UNSUPPORTED`（“不支持”+ 说明文案，不显示开启按钮）；`show()` 直接返回 false 并写入提示“当前系统版本不支持…”，不 `addView`、不抛异常、不崩溃；权限/共享/隐藏状态均被版本判断覆盖 |
+| 屏幕旋转 / 分辨率变化 | 窗口为 `MATCH_PARENT`；`ScreenCaptureService.onConfigurationChanged` → `onDisplayChanged()` 重新 `updateViewLayout` 并 `invalidate`；视图尺寸变化后在 `onDraw` 按新尺寸重新规划归一化坐标（自动适配横竖屏） |
+| 悬浮窗权限被收回 | `MainActivity.onResume` → `refreshPermission()` 检测到未授权时自动清理已附加窗口并刷新入口为“未授权” |
+| 进程被杀 | 系统自动移除悬浮窗；MediaProjection 授权同时失效，需用户重新开始共享 |
+
+### 10.6 权限与合规
+
+- `SYSTEM_ALERT_WINDOW` 为特殊权限，**只在用户点击“去系统设置开启”后**通过 `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`（带 `package:<applicationId>` 包名，失败时依次回退不带包名设置页、应用详情页）跳转；
+- 不静默申请、不自动跳转、不在启动时引导；返回前台由 `MainActivity.onResume` 重新检查权限；
+- 悬浮层不新增任何网络/存储权限；标注数据仍只走既有本地 HTTP/WS（协议零改动）。
+
+### 10.7 Android 版本支持策略（Phase 3-2 子批次 0 恢复 Android 8.0+）
+
+| 系统版本 | 悬浮批注层 | 采集隔离 / 二次渲染 | 入口卡片 | 说明 |
+| --- | --- | --- | --- | --- |
+| Android 8.0+（API 26–35，含 Android 9 / API 28） | 启用 | 无 `FLAG_SECURE`（方案 A：标注进入 `/frame.jpg`，浏览器二次渲染） | 未授权 / 未开启 / 显示中 / 已隐藏 | 行为与 10.1–10.6 一致；`/frame.jpg` 正常非黑屏；视觉验证重合、无明显重影（见 10.3）；Android 9 真机实测见 `docs/PHASE3_ACCEPTANCE.md` 7.6 |
+| 低于 Android 8.0（API ≤ 25） | 禁用（仅安全兜底；minSdk 26 后不可达） | 不创建悬浮窗，采集不受影响 | `UNSUPPORTED`：“不支持”+ 说明文案，无开启按钮 | 共享、浏览器访问、标注回传与 App 内画布不受影响 |
+
+实现要点：
+- 版本阈值收敛在 commonMain 纯函数 `FLOATING_OVERLAY_MIN_API = 26` 与 `isFloatingOverlaySupported(apiLevel) = apiLevel >= 26`（`host/FloatingOverlayUi.kt`，与 manifest `minSdk 26` 一致），desktopTest 覆盖 API 25/26/27/28/29/34；Android 侧仅在 `AndroidFloatingOverlay`（`isSupported`、`FloatingOverlayState.supported`、`show()`/`refreshPermission()` 守卫）与 `PlatformFloatingOverlayEntry.android.kt` 传入 `supported` 时调用它；
+- **窗口类型策略**：`floatingOverlayWindowType(apiLevel)` 返回 `FloatingOverlayWindowType.APPLICATION_OVERLAY`（API 26+，含 API 26/27）或 `PHONE`（API < 26 兜底），`buildLayoutParams()` 据此映射为 Android 常量；**不在 API 26/27 使用 `TYPE_PHONE`**（Android 8.0+ 对 targetSdk ≥ 26 会抛 `BadTokenException`）；desktopTest 覆盖 API 25/26/27/28/29/34/35；
+- **窗口标志策略**：`floatingOverlayWindowFlags(apiLevel)` 返回 `FloatingOverlayWindowFlags`（`notFocusable / notTouchable / layoutInScreen / layoutNoLimits / hardwareAccelerated = true`，**`secure = false` 恒成立**），`buildLayoutParams()` 据此映射为 Android 常量，**任何 API 都不再添加 `FLAG_SECURE`**；desktopTest 覆盖 API 26/28/29/30/34/35 断言不含 `FLAG_SECURE`；
+- **不新增 expect/actual**：悬浮层只在 Android `androidMain` 存在，Desktop 的 `PlatformFloatingOverlayEntry` 本为空实现；把纯判断放在 commonMain 即可被 desktopTest 覆盖，`Build.VERSION.SDK_INT` 只在 Android 控制器读取一次，避免为单一平台引入无意义的 expect/actual；
+- 状态模型：`FloatingOverlayEntryStatus.UNSUPPORTED`（优先于 `NEED_PERMISSION` 等所有状态），`FloatingOverlayState.supported` 默认由 `Build.VERSION.SDK_INT` 在进程级单例初始化时计算，`refreshPermission` 在低版本直接重置为不支持；
+- 安全降级：低版本 `show()` 返回 `false` 并写入 `FLOATING_OVERLAY_UNSUPPORTED_MESSAGE`，不抛异常、不添加窗口；`setHidden()` 同样直接返回；
+- 历史沿革：Phase 3-1 修复曾因全屏 `FLAG_SECURE` 整屏黑屏把阈值临时提高到 API 29；方案 A 移除 `FLAG_SECURE` 后该分流已无依据，子批次 0 恢复为 minSdk 全版本支持（文案改为“Android 8.0+ 支持”）；
+- 长期去重（备选方案 B，未实施）：若未来视觉验收不可接受，由 web 端识别“标注已在采集画面中”并跳过本地重复绘制，协议扩展候选与风险见 `docs/WEB_DEDUP_DESIGN.md`；当前方案 A 视觉验证可接受，暂不实施。
+
+---
+
+## 11. 变化检测与按需推帧（Phase 3-2）
+
+> 目标：README 3.2 第二阶段“静态屏幕按需推帧”。在不改变 `/frame.jpg`、`/status`、`/ws` 协议结构的前提下，从采集端、服务端活动判定与浏览器端三层减少静态画面下的编码与网络开销。
+
+### 11.1 三层优化
+
+| 层 | 位置 | 行为 |
+| --- | --- | --- |
+| 1. 采集端变化检测 | `capture/FrameChangeDetector.kt`（接口 + `GridFrameChangeDetector` 纯逻辑 + expect 工厂）、`FrameChangeDetector.android.kt`（Bitmap `getPixel`）、`FrameChangeDetector.desktop.kt`（BufferedImage `getRGB`）、`host/AirBoardController.kt` 帧管线 | 新帧先与“上一次已编码帧”做 32×32 网格采样对比；仅显著变化才编码 JPEG 并 `frameCache.update`（`seq++`）；无变化跳过编码、不递增 seq |
+| 2. 自适应频率 + 无客户端暂停 | `capture/FramePushPolicy.kt`（`AdaptiveFramePacer`、`CaptureIdleGate` 纯状态机）、`AirBoardController.startPipeline`、`ScreenCapture.setCaptureMode(paused, minIntervalMs)`（Android / Desktop actual） | 连续 N 次无变化降频（约 8fps → 2fps），变化后立即恢复高频并保持 5 秒；WS 客户端数为 0 且 15 秒内无 `/status` 或 `/frame.jpg` 请求时暂停采集/编码（保留最后一帧），新客户端或 HTTP 请求到来立即恢复 |
+| 3. 浏览器端跳过请求 | `web/www/index.html` `startFramePolling` | 每 500ms 轮询 `/status`（轻量 JSON）；仅当 `frameSeq` 变化或画面尚未就绪时才请求 `/frame.jpg`；保留 503/403 与错误退避逻辑 |
+
+### 11.2 配置常量（`commonMain/core/AppConfig.kt`）
+
+| 常量 | 值 | 说明 |
+| --- | --- | --- |
+| `FRAME_CHANGE_THRESHOLD_RATIO` | `0.005` | 差异采样点占比 > 0.5% 才视为显著变化（32×32=1024 点：≤5 点无变化，≥6 点变化） |
+| `FRAME_CHANGE_SAMPLE_GRID` | `32` | 网格边长，每帧采样 1024 点（按网格单元中心取点，不逐像素对比） |
+| `IDLE_PAUSE_TIMEOUT_MS` | `15_000L` | 无 WS 客户端且无 HTTP 请求持续 15 秒后暂停采集与编码 |
+| `ADAPTIVE_IDLE_AFTER_N_UNCHANGED` | `10` | 连续 10 次无变化后允许降频 |
+| `ADAPTIVE_LOW_FPS` | `2` | 降频档帧率（500ms 间隔）；高频档沿用 120ms（约 8fps） |
+| `ADAPTIVE_RECOVER_MS` | `5_000L` | 检测到变化后保持高频的时间窗口 |
+
+### 11.3 变化检测
+
+- 网格采样坐标：`((index * 2 + 1) * size) / (grid * 2)`（网格单元中心），分辨率变化或采样点长度不一致直接视为变化；
+- 差异判定：比较 ARGB 像素值，差异采样点数 / 采样点总数 **严格大于** 阈值才返回 true；
+- 首帧无条件编码并写入缓存；比较对象是“上一次成功编码的帧”，因此缓慢累积的变化最终会超过阈值触发更新，不会被永久忽略；
+- 检测与编码都在 `Dispatchers.Default` 执行，不阻塞主线程；编码失败不更新缓存（计入无变化计数）；
+- 平台采样成本约 1024 次像素读取（Android `Bitmap.getPixel` / Desktop `BufferedImage.getRGB`），远低于整帧 JPEG 编码。
+
+### 11.4 自适应频率状态机（`AdaptiveFramePacer`）
+
+- 初始高频（`HIGH_FREQ_INTERVAL_MS = 120ms`，约 8fps）；
+- `onFrameCompared(nowMs, changed=false)`：`unchangedCount++`；当 `unchangedCount >= 10` 且 `nowMs >= highFrequencyUntilMs` 时 `lowFrequency = true`，间隔切到 `LOW_FREQ_INTERVAL_MS = 1000 / ADAPTIVE_LOW_FPS = 500ms`；
+- `onFrameCompared(nowMs, changed=true)`：`unchangedCount = 0`、`highFrequencyUntilMs = nowMs + 5000`、`lowFrequency = false`，立即恢复高频；
+- 恢复窗口内即使又连续 10 次无变化也不降频，窗口结束后首个无变化帧才允许再次降频；
+- `intervalMs()` 同时下发给 `ScreenCapture.setCaptureMode` 与帧管线 `delay`：
+  - Android：`onImageAvailable` 在 `paused` 时直接丢弃并关闭 `Image`（不做位图分配/拷贝），`minIntervalMs` 限制接受新帧的最小间隔；
+  - Desktop：`capturePaused` 时跳过 `Robot` 抓屏（仅 100ms 轮询恢复），`minIntervalMs` 作为抓帧 `delay`。
+
+### 11.5 无客户端暂停（`CaptureIdleGate`）
+
+- 服务端：`AirBoardServer.clientCount: StateFlow<Int>`（已认证 WS 连接数；连接/断开/被顶替时更新）；记录最近一次 `/status` 或 `/frame.jpg` 请求时间 `lastHttpActivityEpochMs()`（`KtorAirBoardServer` 中 `@Volatile lastHttpActivityMs`，两个 handler 入口即刷新）；
+- 判定：`hasClients || (lastHttpActivity > 0 && now - lastHttpActivity < 15s)` 视为有活动，刷新 `lastActiveAtMs`；无活动持续 ≥15 秒 → `paused = true`；暂停期间任一活动信号到来 → 立即 `paused = false`；
+- 控制器：暂停时调用 `capture.setCaptureMode(paused=true, …)` 并进入 250ms 轻量检查循环（不读 `latestFrame`、不检测、不编码）；恢复时 `pacer.reset()`、清空 `lastSeenFrame`、`setCaptureMode(paused=false, 120ms)`；
+- 语义保持：暂停**不清空** `LatestFrameCache`，`/frame.jpg` 仍返回最后一帧（200），`/status` 仍返回 200 且 `frameAvailable=true`、`frameSeq` 冻结；仅当共享从未产出首帧时 `/frame.jpg` 才返回 503；
+- 边界：`stopSharing` 仍走 `server.stop()` → `frameCache.clear()`，与暂停无关。
+
+### 11.6 `/frame.jpg` 语义与浏览器优化
+
+- **不变**：始终返回最新一帧（无帧 503），服务端不返回 304 / 不新增 `ETag`（可选的 `If-None-Match` 优化仅记录在此，本批不做）；
+- 浏览器：`CONFIG.statusPollIntervalMs = 500`；`startFramePolling` 先 `fetch('/status')`，取 `frameSeq` / `frameAvailable`：
+  - `frameAvailable === true && lastSeq !== null && seq === lastSeq && frameReady` → 跳过 `/frame.jpg`；
+  - 否则请求 `/frame.jpg`，200 时用响应头 `X-Frame-Seq` 更新 `lastSeq`（缺失则用 status 的 seq），继续沿用 blob 加载与 `frameReady` 状态；
+  - 503/403/非 200/网络异常仍按原逻辑提示并退避到 `slowPollMs = 800ms`；`lastSeq` 为 `startFramePolling` 局部变量，重连/重新配对时自然重置为首轮必拉帧；
+- 请求成本：静态画面下约 2 次/秒轻量 `/status`，`/frame.jpg` 为 0；画面变化时每次变化触发 1 次拉帧；
+- 协议偏差：**无**（仅补充 `protocol/PROTOCOL.md` 对 `frameSeq` 递增语义与“不返回 304”的说明）。
+
+### 11.7 验证要点
+
+- 单测：`FrameChangeDetectorTest`（采样阈值、Desktop 实现相同/微小/明显/尺寸变化、常量）、`FramePushPolicyTest`（降频/恢复窗口/暂停与恢复）；总计 81 项单测；
+- 回归：`AIRBOARD_RUN_REGRESSION=1` 基础 8 项 + `--edges` 14 项通过；
+- 真机/模拟器：静态画面 `frameSeq` 冻结且 CPU 显著低于动态画面；无客户端 15 秒后暂停（冻结），新 HTTP 请求/WS 客户端恢复；浏览器静态 4 秒仅 8 次 `/status`、0 次 `/frame.jpg`，变化后产生 `/frame.jpg` 请求。详见 `docs/DEVICE_TEST_CHECKLIST.md` 第 9 节与 `docs/PHASE3_ACCEPTANCE.md`。

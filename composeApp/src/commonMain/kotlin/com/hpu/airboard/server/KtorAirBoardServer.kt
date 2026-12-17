@@ -124,6 +124,13 @@ class KtorAirBoardServer(
     private val _strokes = MutableStateFlow(StrokeSnapshot(emptyList(), 0L))
     override val strokes: StateFlow<StrokeSnapshot> = _strokes.asStateFlow()
 
+    private val _clientCount = MutableStateFlow(0)
+    override val clientCount: StateFlow<Int> = _clientCount.asStateFlow()
+
+    /** 最近一次 `/status` 或 `/frame.jpg` 请求时间（epoch 毫秒；0 表示尚未收到）。 */
+    @Volatile
+    private var lastHttpActivityMs: Long = 0L
+
     private val tokenStore = FrameTokenStore()
     private val rateLimiter = AuthRateLimiter()
     private val clients = LinkedHashMap<String, ClientConnection>()
@@ -145,9 +152,6 @@ class KtorAirBoardServer(
 
     @Volatile
     private var startedAtMs: Long = 0L
-
-    @Volatile
-    private var clientCount: Int = 0
 
     // ------------------------------------------------------------------------
     // 生命周期
@@ -171,7 +175,8 @@ class KtorAirBoardServer(
         allowAnnotation = config.allowAnnotationByDefault
         sharing = false
         startedAtMs = now
-        clientCount = 0
+        _clientCount.value = 0
+        lastHttpActivityMs = 0L
         tokenStore.clear()
         rateLimiter.clear()
         _strokes.value = StrokeSnapshot(emptyList(), 0L)
@@ -243,7 +248,7 @@ class KtorAirBoardServer(
         stateMutex.withLock {
             val snapshot = clients.values.toList()
             clients.clear()
-            clientCount = 0
+            _clientCount.value = 0
             for (conn in snapshot) {
                 // 服务端停止：按协议以 1001 Going Away 关闭所有客户端连接
                 conn.outgoing.trySend(Outgoing.Close(AppConfig.WS_CLOSE_GOING_AWAY, "server stopping"))
@@ -261,6 +266,7 @@ class KtorAirBoardServer(
         session = null
         allowAnnotation = true
         sharing = false
+        lastHttpActivityMs = 0L
         tokenStore.clear()
         rateLimiter.clear()
         frameCache.clear()
@@ -269,6 +275,8 @@ class KtorAirBoardServer(
     }
 
     override suspend fun currentStatus(): ServerStatus = buildStatus()
+
+    override fun lastHttpActivityEpochMs(): Long = lastHttpActivityMs
 
     private suspend fun waitUntilAccepting(host: String, port: Int): Boolean {
         repeat(20) {
@@ -342,6 +350,7 @@ class KtorAirBoardServer(
     }
 
     private suspend fun handleFrame(call: ApplicationCall) {
+        lastHttpActivityMs = currentEpochMs()
         val token = call.request.queryParameters["token"]
         if (token.isNullOrEmpty() || !tokenStore.isValid(token)) {
             call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -363,6 +372,7 @@ class KtorAirBoardServer(
     }
 
     private suspend fun handleStatus(call: ApplicationCall) {
+        lastHttpActivityMs = currentEpochMs()
         val status = buildStatus()
         _status.value = status
         call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -455,7 +465,7 @@ class KtorAirBoardServer(
                             old.outgoing.close()
                         }
                         clients[pendingClientId] = newConnection
-                        clientCount = clients.size
+                        _clientCount.value = clients.size
                         connection = newConnection
 
                         val snapshot = store.snapshot()
@@ -522,7 +532,7 @@ class KtorAirBoardServer(
                 stateMutex.withLock {
                     if (clients[current.clientId] === current) {
                         clients.remove(current.clientId)
-                        clientCount = clients.size
+                        _clientCount.value = clients.size
                     }
                 }
                 withContext(NonCancellable) { runCatching { refreshStatus() } }
@@ -781,7 +791,7 @@ class KtorAirBoardServer(
             frameSeq = frame?.seq ?: 0L,
             frameWidth = frame?.width ?: 0,
             frameHeight = frame?.height ?: 0,
-            clients = clientCount,
+            clients = _clientCount.value,
             allowAnnotation = allowAnnotation,
             port = actualPort,
             addresses = currentSession?.addresses ?: emptyList(),
