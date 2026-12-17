@@ -292,7 +292,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | macOS 屏幕录制权限 | 无授权弹窗，需系统设置授予屏幕录制权限 | 开始共享前检测权限并给出引导文案与“打开系统设置”入口；未授权时明确失败不静默采集 | `SharingHost.desktop.kt` + 平台检测 |
 | Windows 防火墙 | 首次监听可能弹出入站提示 | 提示用户允许“专用网络”；端口冲突沿用 8080..8099 自动避让 | `App.kt` 提示条 / 文档 |
 | 托盘常驻 | 关闭窗口即退出（`exitApplication`） | 最小化/关闭到托盘；托盘菜单提供开始共享/停止共享/显示窗口/退出；共享中关闭窗口保持服务 | `desktopMain/Main.kt`、`SharingHost.desktop.kt` 托盘回调占位 |
-| 打包分发 | 已有 Compose Desktop `nativeDistributions`（Dmg/Msi/Deb）骨架，`packageVersion` 待与 `0.1.0` 对齐 | 配置应用图标、窗口标题与版本号，验证本机 jpackage 产物可运行；不生成 Release 签名、不上传 APK/安装包 | `build.gradle.kts`（`compose.desktop.application`） |
+| 打包分发 | **已完成（批次 4）**：`nativeDistributions` 配置 `AirBoard` / `com.hpu.airboard`，版本取自 `AppConfig.APP_VERSION = 0.1.0`，图标由 Gradle 任务用 `BufferedImage/ImageIO` 生成 PNG/ICO/ICNS；新增 `packageDistribution` / `packagePortable` | 本机 Windows 已验证 `packagePortable` 产物（zip 约 64 MB）；`packageMsi` 因本机缺少 WiX 未生成，已给出清晰前置提示；不签名、不公证、不创建 Release、不上传产物 | `composeApp/build.gradle.kts`（`compose.desktop.application`） |
 
 ### 9.4 不变项（Phase 2 约束）
 

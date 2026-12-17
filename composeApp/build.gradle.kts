@@ -1,11 +1,21 @@
 import org.gradle.api.GradleException
+import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.logging.Logger
+import org.gradle.api.tasks.bundling.Zip
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.awt.Color
+import java.awt.Font
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -13,6 +23,176 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+}
+
+// Windows 默认关闭 Compose 的 WiX 自动下载（离线/无法访问 GitHub 时会在配置期失败），
+// 由 verifyPackagingPrerequisites 统一提示 WIX_PATH/离线 zip；如网络可访问 GitHub 可传 -Pairboard.allowWixDownload=true。
+if (!project.hasProperty("airboard.allowWixDownload") &&
+    !extra.has("compose.desktop.application.downloadWix")
+) {
+    extra.set("compose.desktop.application.downloadWix", "false")
+}
+
+// ===== 版本单一来源 =====
+// AppConfig.APP_VERSION 是唯一版本来源；构建期读取并校验 jpackage 格式，避免打包版本与 Android 版本双写。
+val appVersion: String = run {
+    val appConfigFile = layout.projectDirectory
+        .file("src/commonMain/kotlin/com/hpu/airboard/core/AppConfig.kt").asFile
+    val text = appConfigFile.readText(Charsets.UTF_8)
+    val raw = Regex("const val APP_VERSION\\s*:\\s*String\\s*=\\s*\"([^\"]+)\"")
+        .find(text)?.groupValues?.get(1)
+        ?: throw GradleException("无法从 AppConfig.kt 读取 APP_VERSION")
+    if (!Regex("^\\d+\\.\\d+\\.\\d+$").matches(raw)) {
+        throw GradleException("APP_VERSION 必须为 MAJOR.MINOR.PATCH 纯数字格式（jpackage 要求），当前：$raw")
+    }
+    raw
+}
+
+// Compose 1.7.3 的 MacVersionChecker 要求主版本 > 0；APP_VERSION 为 0.x 时 macOS 包版本改用 1.0.0，
+// 其余平台与 Android 统一使用 APP_VERSION（详见 docs/PHASE2_PLAN.md 批次 4 记录）。
+val macPackageVersion: String =
+    if ((appVersion.substringBefore('.').toIntOrNull() ?: 0) > 0) appVersion else "1.0.0"
+
+// ===== 桌面打包图标生成（JDK 自带 BufferedImage + Graphics2D + ImageIO，不引入新依赖） =====
+
+fun drawAirBoardIcon(size: Int): BufferedImage {
+    val imageSize = size.coerceAtLeast(16)
+    val image = BufferedImage(imageSize, imageSize, BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+        val arc = (imageSize * 0.24).toInt().coerceAtLeast(2)
+
+        g.color = Color(0x0E, 0x10, 0x14, 255)
+        g.fillRoundRect(0, 0, imageSize, imageSize, arc, arc)
+
+        val inset = (imageSize * 0.12).toInt()
+        g.color = Color(0xFF, 0x6B, 0x35, 255)
+        g.fillRoundRect(inset, inset, imageSize - inset * 2, imageSize - inset * 2, arc, arc)
+
+        g.color = Color.WHITE
+        g.font = Font(Font.SANS_SERIF, Font.BOLD, (imageSize * 0.54).toInt().coerceAtLeast(8))
+        val metrics = g.fontMetrics
+        val text = "A"
+        val x = (imageSize - metrics.stringWidth(text)) / 2
+        val y = (imageSize - metrics.height) / 2 + metrics.ascent
+        g.drawString(text, x, y)
+    } finally {
+        g.dispose()
+    }
+    return image
+}
+
+/** 生成标准 Windows ICO：每个尺寸为 32 位 BGRA DIB（BITMAPINFOHEADER + XOR 位图 + AND 掩码）。 */
+fun writeIcoIcon(output: File, sizes: List<Int>) {
+    val entries = sizes.map { size ->
+        val image = drawAirBoardIcon(size)
+        val w = image.width
+        val h = image.height
+        val maskRowBytes = ((w + 31) / 32) * 4
+        val data = ByteArrayOutputStream()
+        fun le16(v: Int) {
+            data.write(v and 0xFF)
+            data.write((v ushr 8) and 0xFF)
+        }
+        fun le32(v: Int) {
+            data.write(v and 0xFF)
+            data.write((v ushr 8) and 0xFF)
+            data.write((v ushr 16) and 0xFF)
+            data.write((v ushr 24) and 0xFF)
+        }
+        // BITMAPINFOHEADER：biHeight = 2 * height（XOR + AND）
+        le32(40)
+        le32(w)
+        le32(h * 2)
+        le16(1)
+        le16(32)
+        le32(0)
+        le32(0)
+        le32(0)
+        le32(0)
+        le32(0)
+        le32(0)
+        for (y in h - 1 downTo 0) {
+            for (x in 0 until w) {
+                val argb = image.getRGB(x, y)
+                data.write(argb and 0xFF)
+                data.write((argb ushr 8) and 0xFF)
+                data.write((argb ushr 16) and 0xFF)
+                data.write((argb ushr 24) and 0xFF)
+            }
+        }
+        data.write(ByteArray(maskRowBytes * h))
+        Pair(size, data.toByteArray())
+    }
+
+    val out = ByteArrayOutputStream()
+    fun le16(v: Int) {
+        out.write(v and 0xFF)
+        out.write((v ushr 8) and 0xFF)
+    }
+    fun le32(v: Int) {
+        out.write(v and 0xFF)
+        out.write((v ushr 8) and 0xFF)
+        out.write((v ushr 16) and 0xFF)
+        out.write((v ushr 24) and 0xFF)
+    }
+    // ICONDIR
+    le16(0)
+    le16(1)
+    le16(entries.size)
+    var offset = 6 + 16 * entries.size
+    entries.forEach { (size, bytes) ->
+        out.write(if (size >= 256) 0 else size)
+        out.write(if (size >= 256) 0 else size)
+        out.write(0)
+        out.write(0)
+        le16(1)
+        le16(32)
+        le32(bytes.size)
+        le32(offset)
+        offset += bytes.size
+    }
+    entries.forEach { (_, bytes) -> out.write(bytes) }
+    output.parentFile?.mkdirs()
+    output.writeBytes(out.toByteArray())
+}
+
+/** 生成标准 macOS ICNS：使用 PNG 载荷块（icp4/icp5/ic07/ic08/ic09）。 */
+fun writeIcnsIcon(output: File, entries: List<Pair<String, Int>>) {
+    val chunks = entries.map { (type, size) ->
+        val png = ByteArrayOutputStream().use { out ->
+            ImageIO.write(drawAirBoardIcon(size), "png", out)
+            out.toByteArray()
+        }
+        val length = png.size + 8
+        val header = byteArrayOf(
+            type[0].code.toByte(),
+            type[1].code.toByte(),
+            type[2].code.toByte(),
+            type[3].code.toByte(),
+            (length ushr 24).toByte(),
+            (length ushr 16).toByte(),
+            (length ushr 8).toByte(),
+            length.toByte(),
+        )
+        header + png
+    }
+    val total = 8 + chunks.sumOf { it.size }
+    val fileHeader = byteArrayOf(
+        'i'.code.toByte(),
+        'c'.code.toByte(),
+        'n'.code.toByte(),
+        's'.code.toByte(),
+        (total ushr 24).toByte(),
+        (total ushr 16).toByte(),
+        (total ushr 8).toByte(),
+        total.toByte(),
+    )
+    output.parentFile?.mkdirs()
+    output.writeBytes(fileHeader + chunks.reduce { acc, bytes -> acc + bytes })
 }
 
 // 构建期校验 web/www/index.html 内联 <script> 的 JS 语法（node --check）。
@@ -95,6 +275,28 @@ val generateWebAssets by tasks.registering {
     }
 }
 
+// 生成桌面打包图标到 build/generated/packaging/icons（PNG/ICO/ICNS），供 nativeDistributions 各平台引用。
+val packagingIconsDir = layout.buildDirectory.dir("generated/packaging/icons")
+val generatePackagingIcons by tasks.registering {
+    group = "compose desktop"
+    description = "生成桌面打包图标（PNG / ICO / ICNS，使用 JDK 自带 BufferedImage + ImageIO）"
+    outputs.dir(packagingIconsDir)
+    doLast {
+        val dir = packagingIconsDir.get().asFile
+        dir.mkdirs()
+        ImageIO.write(drawAirBoardIcon(512), "png", File(dir, "airboard.png"))
+        writeIcoIcon(File(dir, "airboard.ico"), listOf(16, 32, 48, 256))
+        writeIcnsIcon(
+            File(dir, "airboard.icns"),
+            listOf("icp4" to 16, "icp5" to 32, "ic07" to 128, "ic08" to 256, "ic09" to 512),
+        )
+        // Compose 1.7.3 在 Windows 上对 app-image 也会读取 wixToolsetDir（仅用于拼 PATH），
+        // 而 app-image 实际不需要 WiX；这里准备一个空目录供其引用，避免误触发 WiX 下载。
+        layout.buildDirectory.dir("compose/tmp/empty-wix").get().asFile.mkdirs()
+        logger.lifecycle("[generatePackagingIcons] 已生成桌面打包图标：${dir.absolutePath}")
+    }
+}
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -162,7 +364,8 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
-        versionName = "0.1.0"
+        // 与桌面打包版本统一来源于 AppConfig.APP_VERSION
+        versionName = appVersion
     }
 
     compileOptions {
@@ -192,9 +395,174 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "AirBoard"
-            packageVersion = "1.0.0"
+            // 与 AppConfig.APP_VERSION 单一来源对齐（原为硬编码 1.0.0）
+            packageVersion = appVersion
             description = "AirBoard 同屏批注 - 局域网屏幕共享与实时批注"
             vendor = "AirBoard"
+            copyright = "Copyright (c) 2026 AirBoard"
+            // Compose 默认模块（java.base / java.desktop / java.logging / jdk.crypto.ec）之外，按
+            // suggestRuntimeModules 结果补充 java.instrument / java.management / jdk.unsupported，
+            // 并补充 Ktor CIO 网络解析可能用到的 java.naming
+            modules("java.instrument", "java.management", "jdk.unsupported", "java.naming")
+            windows {
+                iconFile.set(layout.buildDirectory.file("generated/packaging/icons/airboard.ico"))
+                upgradeUuid = "6f3b0a52-2c1e-4b7a-9f0d-8a4e6c2b1d90"
+                shortcut = true
+                menuGroup = "AirBoard"
+            }
+            macOS {
+                iconFile.set(layout.buildDirectory.file("generated/packaging/icons/airboard.icns"))
+                bundleID = "com.hpu.airboard"
+                packageName = "AirBoard"
+                packageVersion = macPackageVersion
+                packageBuildVersion = macPackageVersion
+                appCategory = "public.app-category.productivity"
+            }
+            linux {
+                iconFile.set(layout.buildDirectory.file("generated/packaging/icons/airboard.png"))
+                // 包标识与 Android applicationId / macOS bundleID 保持一致
+                packageName = "com.hpu.airboard"
+                debMaintainer = "AirBoard <airboard@localhost>"
+                appCategory = "Utility"
+                shortcut = true
+            }
         }
+    }
+}
+
+// ===== 桌面打包辅助任务与前置检查 =====
+
+fun currentOsTag(): String {
+    val name = System.getProperty("os.name").orEmpty().lowercase()
+    return when {
+        name.contains("win") -> "windows"
+        name.contains("mac") || name.contains("darwin") -> "macos"
+        name.contains("linux") -> "linux"
+        else -> "other"
+    }
+}
+
+fun currentArchTag(): String {
+    val arch = System.getProperty("os.arch").orEmpty().lowercase()
+    return when (arch) {
+        "amd64", "x86_64" -> "x64"
+        "aarch64", "arm64" -> "arm64"
+        "x86", "i386", "i686" -> "x86"
+        else -> arch.ifBlank { "unknown" }
+    }
+}
+
+fun verifyPackagingPrerequisites(project: Project, task: Task) {
+    val javaHome = File(System.getProperty("java.home"))
+    val jpackageName = if (currentOsTag() == "windows") "jpackage.exe" else "jpackage"
+    val jpackage = File(javaHome, "bin/$jpackageName")
+    if (!jpackage.isFile) {
+        throw GradleException(
+            "未找到 jpackage（${jpackage.absolutePath}）。桌面打包需要 JDK 21（已内置 jpackage），" +
+                "请将 JAVA_HOME 指向 JDK 21 后重试 :composeApp:${task.name}",
+        )
+    }
+    val major = JavaVersion.current().majorVersion.toIntOrNull() ?: 0
+    if (major < 21) {
+        throw GradleException(
+            "当前构建 JDK 为 $major，桌面打包需要 JDK 21（jpackage 已内置）。" +
+                "请将 JAVA_HOME 指向 JDK 21（例如 \"C:\\Program Files\\Java\\jdk-21.0.6\"）后重试 :composeApp:${task.name}",
+        )
+    }
+    if (currentOsTag() == "windows" && (task.name == "packageMsi" || task.name == "packageExe")) {
+        val wixPath = System.getenv("WIX_PATH")
+        val cachedWixZip = project.gradle.gradleUserHomeDir.resolve("compose-jb/wix311.zip")
+        val unzippedWix = project.rootProject.layout.buildDirectory.dir("wix311").get().asFile
+        val hasWix = (!wixPath.isNullOrBlank() && File(wixPath).isDirectory) ||
+            cachedWixZip.isFile || File(unzippedWix, "light.exe").isFile
+        val allowDownload = project.findProperty("airboard.allowWixDownload") == "true"
+        if (!hasWix && !allowDownload) {
+            throw GradleException(
+                "Windows 安装包（Msi/Exe）需要 WiX Toolset 3.x：请安装 WiX 并设置环境变量 WIX_PATH，" +
+                    "或离线放置 wix311-binaries.zip 到 $cachedWixZip；" +
+                    "如网络可访问 GitHub，可追加 -Pairboard.allowWixDownload=true 让 Compose 自动下载；" +
+                    "免安装可执行目录请改用 :composeApp:packagePortable。",
+            )
+        }
+    }
+}
+
+// 所有 jpackage 相关任务先确保图标已生成，并在执行前校验 JDK/jpackage（及 Windows 的 WiX）前置条件。
+val jpackageTaskNames = setOf(
+    "createDistributable",
+    "runDistributable",
+    "packageMsi",
+    "packageExe",
+    "packageDmg",
+    "packagePkg",
+    "packageDeb",
+    "packageRpm",
+)
+tasks.configureEach {
+    if (name in jpackageTaskNames) {
+        dependsOn(generatePackagingIcons)
+        doFirst {
+            verifyPackagingPrerequisites(project, this)
+        }
+    } else if (name == "run") {
+        // 开发运行只依赖图标生成，不强制 JDK 21（打包任务才要求）
+        dependsOn(generatePackagingIcons)
+    }
+}
+
+// Compose 1.7.3 在 Windows 上对 app-image 任务也会强制读取 wixToolsetDir（只用于 PATH 前置）；
+// app-image 不依赖 WiX，指向 build 下的空目录即可，不伪造 MSI/EXE 安装包能力。
+tasks.withType<AbstractJPackageTask>().configureEach {
+    if (targetFormat == TargetFormat.AppImage) {
+        wixToolsetDir.set(layout.buildDirectory.dir("compose/tmp/empty-wix"))
+    }
+}
+
+// 统一入口：按当前 OS 自动选择 nativeDistributions 的安装包格式（Windows: Msi / macOS: Dmg / Linux: Deb）。
+val packageDistribution by tasks.registering {
+    group = "compose desktop"
+    description = "按当前操作系统构建本地安装包（Windows: Msi / macOS: Dmg / Linux: Deb），其他平台跳过并提示"
+    val osTag = currentOsTag()
+    when (osTag) {
+        "windows" -> dependsOn("packageMsi")
+        "macos" -> dependsOn("packageDmg")
+        "linux" -> dependsOn("packageDeb")
+    }
+    doLast {
+        val formatDir = when (osTag) {
+            "windows" -> "msi"
+            "macos" -> "dmg"
+            "linux" -> "deb"
+            else -> null
+        }
+        if (formatDir == null) {
+            throw GradleException(
+                "当前操作系统（${System.getProperty("os.name")}）不在 nativeDistributions 支持范围（Windows/macOS/Linux）内，已跳过打包",
+            )
+        }
+        val outputDir = layout.buildDirectory.dir("compose/binaries/main/$formatDir").get().asFile
+        logger.lifecycle("[packageDistribution] 打包完成，产物目录：${outputDir.absolutePath}")
+        outputDir.listFiles()?.forEach { file ->
+            logger.lifecycle("  - ${file.name}（${file.length()} 字节）")
+        }
+    }
+}
+
+// 免安装便携包：基于 jpackage app-image（createDistributable）压缩为 zip，不依赖 WiX。
+// 输出：composeApp/build/compose/binaries/main/portable/AirBoard-<version>-<os>-<arch>.zip
+val packagePortable by tasks.registering(Zip::class) {
+    group = "compose desktop"
+    description = "生成免安装便携包（jpackage app-image 压缩为 zip，不依赖 WiX）"
+    dependsOn("createDistributable")
+    archiveBaseName.set("AirBoard")
+    archiveVersion.set(appVersion)
+    archiveClassifier.set("${currentOsTag()}-${currentArchTag()}")
+    destinationDirectory.set(layout.buildDirectory.dir("compose/binaries/main/portable"))
+    from(layout.buildDirectory.dir("compose/binaries/main/app/AirBoard")) {
+        into("AirBoard")
+    }
+    doLast {
+        val zipFile = archiveFile.get().asFile
+        logger.lifecycle("[packagePortable] 便携包已生成：${zipFile.absolutePath}（${zipFile.length()} 字节）")
     }
 }

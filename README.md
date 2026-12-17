@@ -206,7 +206,7 @@ AirBoard-Collab/
 │  ├─ libs.versions.toml
 │  └─ wrapper/
 ├─ composeApp/                     # 发起端（Android + Desktop JVM 单代码库）
-│  ├─ build.gradle.kts             # 含 generateWebAssets：校验内联 JS（node --check）+ 生成 WebAssets.kt
+│  ├─ build.gradle.kts             # generateWebAssets + generatePackagingIcons + packageDistribution/packagePortable
 │  └─ src/
 │     ├─ commonMain/kotlin/com/hpu/airboard/
 │     │  ├─ App.kt                 # Compose 首页（真实状态绑定/复制/标注开关/Canvas 标注预览）
@@ -224,7 +224,7 @@ AirBoard-Collab/
 │     ├─ androidMain/              # MainActivity、AirBoardApplication、ScreenCaptureService、
 │     │                            # AndroidManifest、自适应图标/字符串资源、expect actual
 │     └─ desktopMain/              # 桌面入口 Main.kt、Robot 采集/ImageIO 编码、
-│                                  # DesktopSharingHost、expect actual
+│                                  # DesktopSharingHost、tray/DesktopTray.kt、expect actual
 ├─ protocol/
 │  ├─ PROTOCOL.md                  # 含“页面级 frame token”新增约定
 │  ├─ relay-regression.js          # 基础 8 场景；--edges 追加 6 个协议边界场景
@@ -279,3 +279,62 @@ AirBoard-Collab/
 2. 同 Wi-Fi 下，任意设备浏览器访问 `http://PC-IP:8080`，输入配对码后可看到 PC 桌面实时画面；
 3. 浏览器端标注能回传到 PC 发起端并渲染；
 4. Android 与 PC 发起端切换时，浏览器接收端协议与页面无需改动。
+
+---
+
+## 11. 桌面端打包（Phase 2 批次 4）
+
+> 打包脚本使用 Compose Multiplatform 的 `nativeDistributions`（底层调用 JDK 内置 `jpackage`），版本号唯一来源为 `commonMain/core/AppConfig.kt` 的 `APP_VERSION`（当前 `0.1.0`），构建期自动同步到 `packageVersion` 与 Android `versionName`。
+
+### 11.1 环境要求
+
+- **JDK 21**（`jpackage` 与 `jlink` 已随 JDK 21 内置；本机验证版本 `C:\Program Files\Java\jdk-21.0.6`）；
+- 打包前将 `JAVA_HOME` 指向 JDK 21（Android Studio 自带 JBR 不含 `jpackage`，不能用于打包）；
+- Windows 生成 `.msi/.exe` 安装包需要 **WiX Toolset 3.x**：安装后设置环境变量 `WIX_PATH` 指向 WiX `bin` 目录，或把 `wix311-binaries.zip` 放到 `$GRADLE_USER_HOME/compose-jb/wix311.zip`，或允许访问 GitHub 并追加 `-Pairboard.allowWixDownload=true` 让 Compose 自动下载；
+- macOS 生成 `.dmg`、Linux 生成 `.deb` 需在对应系统上执行（不支持跨平台交叉打包）。
+
+### 11.2 构建命令（按操作系统）
+
+Windows（PowerShell）：
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-21.0.6"
+# 统一入口：Windows 调 packageMsi（需要 WiX），macOS 调 packageDmg，Linux 调 packageDeb
+.\gradlew.bat :composeApp:packageDistribution
+# 免安装便携包（app-image + zip，不需要 WiX）
+.\gradlew.bat :composeApp:packagePortable
+# 直接调用平台格式任务（其他平台会自动跳过）
+.\gradlew.bat :composeApp:packageMsi
+```
+
+macOS / Linux（Git Bash）：
+
+```bash
+export JAVA_HOME="<JDK 21 路径>"
+./gradlew :composeApp:packageDistribution
+./gradlew :composeApp:packagePortable
+# 直接任务：macOS :composeApp:packageDmg；Linux :composeApp:packageDeb
+```
+
+> 离线构建或首次打包时，Compose 需要解析 `gradle-plugin-internal-jdk-version-probe`（构建期探针），请保证可访问 Maven Central，或提前在联网环境缓存到 `GRADLE_USER_HOME` 后再使用 `--offline`。
+
+### 11.3 产物路径
+
+| 类型 | 路径 | 说明 |
+| --- | --- | --- |
+| 免安装便携包 | `composeApp/build/compose/binaries/main/portable/AirBoard-<version>-<os>-<arch>.zip` | 解压后运行 `AirBoard/AirBoard.exe`（macOS 为 `AirBoard.app`，Linux 为可执行文件） |
+| app-image | `composeApp/build/compose/binaries/main/app/AirBoard/` | jpackage 生成的免安装应用目录（含 `runtime/` 精简 JRE） |
+| Windows 安装包 | `composeApp/build/compose/binaries/main/msi/AirBoard-<version>.msi` | 需 WiX；本机无 WiX 时任务给出清晰错误 |
+| macOS 安装包 | `composeApp/build/compose/binaries/main/dmg/AirBoard-<version>.dmg` | 仅 macOS 可构建 |
+| Linux 安装包 | `composeApp/build/compose/binaries/main/deb/` | 仅 Linux 可构建，包名 `com.hpu.airboard` |
+
+- 打包产物位于 `composeApp/build/` 下，已被 `.gitignore` 忽略，**不提交仓库**；
+- **不提供预编译安装包下载**，需按上述命令自行构建。
+
+### 11.4 未签名说明与首次运行提示
+
+- 所有安装包/便携包均**未签名、未公证**，仅用于本地验证与自用分发；
+- **Windows**：首次运行 `AirBoard.exe` 或安装 MSI 可能出现 SmartScreen 提示“Windows 已保护你的电脑 / 未知发布者”，需点击“更多信息 → 仍要运行”；
+- **macOS**：未签名且未公证，首次打开会被 Gatekeeper 阻止，需在“系统设置 → 隐私与安全性”点击“仍要打开”，或右键应用选择“打开”；
+- **Linux**：`.deb` 未指定签名仓库，`dpkg -i` 安装；桌面托盘在 GNOME 上可能需要 AppIndicator 扩展，无托盘时自动降级为两选项关窗；
+- **已知限制**：macOS 包版本当前固定为 `1.0.0`（Compose 1.7.3 要求包版本主版本 > 0，而 `APP_VERSION` 为 `0.1.0`）；音视频/图像采集依赖桌面环境；`packagePortable` 仅生成当前 OS/架构产物。
