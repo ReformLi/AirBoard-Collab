@@ -252,6 +252,24 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 - **隐藏开关**：仅 `ACTIVE` / `HIDDEN` 显示，左侧两行文案“隐藏置顶批注层” + “开启后隐藏置顶批注层：屏幕上不显示标注，采集画面不含标注（默认关闭）”；隐藏不销毁窗口与订阅，恢复立即显示当前标注；
 - **错误提示**：开启失败（未共享、无采集屏、透明窗口创建失败）时在说明文案下方显示一行 `warning` 色 12sp/17 提示，成功操作后清除；不弹窗、不崩溃。
 
+### 2.8 Android 通知栏悬浮批注层快捷操作（仅 Android 前台服务通知）
+
+> 服务 `ScreenCaptureService` 的常驻通知保持精简：不使用 `RemoteViews` / 小开关控件，仅“动态 ContentText + 2 个纯文字 Action”；未共享时不显示通知，绘制模式不影响通知文案。映射由 commonMain `OverlayNotificationUi.kt` 的 `overlayNotificationStateFor` 纯函数计算（单测 `OverlayNotificationUiTest`），状态变化经 100ms 合并节流后在主线程原地刷新通知。
+
+- ContentTitle 固定：“AirBoard 正在共享屏幕”；Action 2 固定：“停止共享”。
+- ContentText 与 Action 1 按悬浮批注层状态动态变化（唯一真相表）：
+
+| 悬浮层状态 | ContentText | Action 1 标题 | Action 1 行为 |
+| --- | --- | --- | --- |
+| 未授权（无 `SYSTEM_ALERT_WINDOW`） | 悬浮批注层需要权限 · 点下方授权 | 去设置授权 | 跳转系统“显示在其他应用上层”设置页（带包名 + `FLAG_ACTIVITY_NEW_TASK`） |
+| 已授权、未开启 | 悬浮批注层未开启 · 点下方开启 | 开启批注层 | 调用悬浮层开启逻辑 |
+| 已开启且显示中 | 悬浮批注层已显示 · 点下方隐藏 | 隐藏悬浮框 | 隐藏悬浮层（保留窗口与订阅，不销毁） |
+| 已开启且隐藏 | 悬浮批注层已隐藏 · 点下方显示 | 显示悬浮框 | 恢复显示 |
+
+- ContentText 采用「状态 + 动作引导」格式（`状态 · 点下方动作`），让用户理解点击 Action 的效果；若折叠态被截断则退化为缩短版（省略“悬浮批注层”前缀，如 `未开启 · 点下方开启`）。
+
+- Action 优先纯文字（`icon = null`，不新增 drawable）；PendingIntent 均带 `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE`；未授权时每秒检查系统权限，授权返回桌面后自动刷新。
+
 ---
 
 ## 3. 浏览器接收端布局
