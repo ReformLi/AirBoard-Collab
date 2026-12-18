@@ -1,20 +1,32 @@
 package com.hpu.airboard
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -24,31 +36,42 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.airboard.core.AppConfig
@@ -76,12 +99,23 @@ object AirBoardColors {
     val TextPrimary = Color(0xFFF5F7FA)
     val TextMuted = Color(0xFF9AA3B2)
     val Accent = Color(0xFFFF6B35)
+    val AccentPressed = Color(0xFFE85A24)
     val AccentSoft = Color(0x24FF6B35)
     val OnAccent = Color(0xFF1A0F0A)
     val Success = Color(0xFF34C77B)
     val Warning = Color(0xFFF5B942)
     val Danger = Color(0xFFF2555A)
     val Info = Color(0xFF5CA8FF)
+    val Overlay = Color(0xD1080A0E)
+
+    /** 1.5 Primary 悬停色（规范 1.5 按钮表，非 1.1 令牌）。 */
+    val AccentHover = Color(0xFFFF7D4D)
+
+    /** 1.5 Primary 禁用底色（规范 1.5 按钮表：禁用 `#4A3A33` + 文字 45% 透明度）。 */
+    val PrimaryDisabled = Color(0xFF4A3A33)
+
+    /** 1.5 Secondary 悬停底色（规范 1.5 按钮表：悬停底色 `#262B36`）。 */
+    val SecondaryHover = Color(0xFF262B36)
 }
 
 @Composable
@@ -103,8 +137,18 @@ fun AirBoardTheme(content: @Composable () -> Unit) {
 
 private const val FIELD_URL = "url"
 private const val FIELD_CODE = "code"
-private const val COPY_FEEDBACK_MS = 1800L
-private const val COPY_ERROR_FEEDBACK_MS = 2400L
+
+/** 复制成功后按钮图标恢复为常态的时长（规范 2.2：2 秒后恢复）。 */
+private const val COPY_FEEDBACK_MS = 2000L
+
+/** Toast 自动消失时长（规范 3.5 / 5 表 Toast：2.4s）。 */
+private const val TOAST_MS = 2400L
+
+/** 错误 Toast 停留时长（规范 5 表 Toast 错误列：3.2s）。 */
+private const val TOAST_ERROR_MS = 3200L
+
+/** 窄屏布局（消费端宽度 < 480dp，规范 4 节断点表）：卡片内边距 16dp、标题 26sp。 */
+internal val LocalCompactHome = compositionLocalOf { false }
 
 /**
  * 跨平台首页。
@@ -126,17 +170,17 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
 
         val clipboard = LocalClipboardManager.current
         var copiedField by remember { mutableStateOf<String?>(null) }
-        var copyFailed by remember { mutableStateOf(false) }
+        var toast by remember { mutableStateOf<AppToast?>(null) }
 
         LaunchedEffect(copiedField) {
             val field = copiedField ?: return@LaunchedEffect
             delay(COPY_FEEDBACK_MS)
             if (copiedField == field) copiedField = null
         }
-        LaunchedEffect(copyFailed) {
-            if (!copyFailed) return@LaunchedEffect
-            delay(COPY_ERROR_FEEDBACK_MS)
-            copyFailed = false
+        LaunchedEffect(toast) {
+            val current = toast ?: return@LaunchedEffect
+            delay(if (current.isError) TOAST_ERROR_MS else TOAST_MS)
+            if (toast == current) toast = null
         }
 
         val isRunning = uiState.serverState is ServerState.Running
@@ -149,104 +193,149 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
             runCatching {
                 clipboard.setText(AnnotatedString(text))
             }.onSuccess {
-                copyFailed = false
                 copiedField = field
+                toast = AppToast(
+                    text = if (field == FIELD_CODE) "配对码已复制" else "地址已复制",
+                    isError = false,
+                )
             }.onFailure {
                 copiedField = null
-                copyFailed = true
+                toast = AppToast(text = "复制失败，请手动记录", isError = true)
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(AirBoardColors.Background)
                 .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-            ) {
-                BrandRow()
+            val narrow = maxWidth < 480.dp
+            CompositionLocalProvider(LocalCompactHome provides narrow) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 480.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        // 顶部留白 ≥ 40dp（规范 2.1）；窄屏标题 26sp（规范 4 节断点表）
+                        .padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 24.dp),
+                ) {
+                    BrandRow()
 
-                Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(24.dp))
 
-                Text(
-                    text = "同屏批注",
-                    color = AirBoardColors.TextPrimary,
-                    fontSize = 32.sp,
-                    lineHeight = 38.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = AppConfig.APP_SLOGAN,
-                    color = AirBoardColors.TextMuted,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                )
+                    Text(
+                        text = "同屏批注",
+                        color = AirBoardColors.TextPrimary,
+                        fontSize = if (narrow) 26.sp else 28.sp,
+                        lineHeight = if (narrow) 32.sp else 34.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = AppConfig.APP_SLOGAN,
+                        color = AirBoardColors.TextMuted,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                    )
 
-                Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(24.dp))
 
-                // 平台差异 UI：Desktop 显示屏幕选择下拉，Android 为空实现
-                PlatformScreenSelector(
-                    isSharing = isRunning,
-                    enabled = !uiState.busy,
-                )
+                    // 平台差异 UI：Desktop 显示屏幕选择下拉，Android 为空实现
+                    PlatformScreenSelector(
+                        isSharing = isRunning,
+                        enabled = !uiState.busy,
+                    )
 
-                StatusCard(
-                    uiState = uiState,
-                    localIp = localIp,
-                    shareHost = shareHost,
-                    sharePort = sharePort,
-                    shareUrl = shareUrl,
-                    pairingCode = pairingCode,
-                    copiedField = copiedField,
-                    copyFailed = copyFailed,
-                    onCopy = copyText,
-                    onStartSharing = { controller.startSharing(host) },
-                    onStopSharing = { controller.stopSharing(host) },
-                    onAllowAnnotationChange = { controller.setAllowAnnotation(it) },
-                    onDismissNotice = { controller.dismissNotice() },
-                )
+                    StatusCard(
+                        uiState = uiState,
+                        localIp = localIp,
+                        shareHost = shareHost,
+                        sharePort = sharePort,
+                        shareUrl = shareUrl,
+                        pairingCode = pairingCode,
+                        copiedField = copiedField,
+                        onCopy = copyText,
+                        onStartSharing = { controller.startSharing(host) },
+                        onStopSharing = { controller.stopSharing(host) },
+                        onAllowAnnotationChange = { controller.setAllowAnnotation(it) },
+                        onDismissNotice = { controller.dismissNotice() },
+                    )
 
-                Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                // 平台差异提示：Desktop 显示 macOS 权限引导与 Windows 首次共享防火墙提示，Android 为空实现
-                PlatformSharingHints(isSharing = isRunning)
+                    // 平台差异提示：Desktop 显示 macOS 权限引导与 Windows 首次共享防火墙提示，Android 为空实现
+                    PlatformSharingHints(isSharing = isRunning)
 
-                // 平台差异入口：Android 显示“悬浮批注层”卡片（权限引导 / 开启 / 隐藏 / 关闭），Desktop 为空实现
-                PlatformFloatingOverlayEntry(isSharing = isRunning, enabled = !uiState.busy)
+                    // 平台差异入口：Android 显示“悬浮批注层”卡片（权限引导 / 开启 / 隐藏 / 关闭），Desktop 为空实现
+                    PlatformFloatingOverlayEntry(isSharing = isRunning, enabled = !uiState.busy)
 
-                AnnotationPreviewCard(
-                    strokes = strokeSnapshot,
-                    frameWidth = uiState.status.frameWidth,
-                    frameHeight = uiState.status.frameHeight,
-                )
+                    // 卡片之间间距 12–16（规范 1.3）
+                    Spacer(Modifier.height(16.dp))
 
-                Spacer(Modifier.height(20.dp))
+                    AnnotationPreviewCard(
+                        strokes = strokeSnapshot,
+                        frameWidth = uiState.status.frameWidth,
+                        frameHeight = uiState.status.frameHeight,
+                    )
 
-                Text(
-                    text = "让同伴连接同一 Wi-Fi，在浏览器访问上方地址并输入配对码即可观看与批注；画面和标注只在局域网内传输。",
-                    color = AirBoardColors.TextMuted,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                )
+                    Spacer(Modifier.height(20.dp))
 
-                Spacer(Modifier.height(20.dp))
+                    // 引导文案（规范 2.1 / 2.2）：空闲显示三步引导；启动中与停止中隐藏；共享中改为“让同伴访问 …”
+                    sharingGuideOf(uiState)?.let { guide ->
+                        Text(
+                            text = guide,
+                            color = AirBoardColors.TextMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                        )
+                    }
 
-                Text(
-                    text = "AirBoard v${AppConfig.APP_VERSION} · 纯局域网 · 不经过公网服务器",
-                    modifier = Modifier.fillMaxWidth(),
-                    color = AirBoardColors.TextMuted,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    textAlign = TextAlign.Center,
-                )
+                    Spacer(Modifier.height(20.dp))
+
+                    Text(
+                        text = "AirBoard v${AppConfig.APP_VERSION} · 纯局域网 · 不经过公网服务器",
+                        modifier = Modifier.fillMaxWidth(),
+                        color = AirBoardColors.TextMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                // Toast（规范 5 表 Toast）：底部居中、surfaceRaised + 1px 边框 + radiusPill
+                toast?.let { current ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AirBoardColors.SurfaceRaised)
+                            .border(1.dp, AirBoardColors.BorderStrong, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (current.isError) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(AirBoardColors.Danger),
+                                )
+                            }
+                            Text(
+                                text = current.text,
+                                color = AirBoardColors.TextPrimary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -260,17 +349,19 @@ private fun BrandRow() {
     ) {
         Box(
             modifier = Modifier
-                .size(10.dp)
+                // 状态点 12–14px（规范 1.5.5 图标规范）
+                .size(12.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(AirBoardColors.Accent),
         )
         Spacer(Modifier.width(8.dp))
         Text(
+            // section 角色：16 / 22 / 600（规范 1.2）
             text = AppConfig.APP_NAME,
             color = AirBoardColors.TextPrimary,
             fontSize = 16.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.4.sp,
         )
         Spacer(Modifier.weight(1f))
         Box(
@@ -281,7 +372,8 @@ private fun BrandRow() {
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Text(
-                text = platformName,
+                // 规范 2.1 布局图品牌行：`Android · v0.1.0`
+                text = "$platformName · v${AppConfig.APP_VERSION}",
                 color = AirBoardColors.TextMuted,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -299,7 +391,6 @@ private fun StatusCard(
     shareUrl: String,
     pairingCode: String?,
     copiedField: String?,
-    copyFailed: Boolean,
     onCopy: (field: String, text: String) -> Unit,
     onStartSharing: () -> Unit,
     onStopSharing: () -> Unit,
@@ -338,14 +429,22 @@ private fun StatusCard(
         }
     }
 
+    val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // 卡片阴影 0 8px 24px rgba(0,0,0,0.28)（规范 1.4）
+            .shadow(
+                elevation = 12.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.28f),
+                spotColor = Color.Black.copy(alpha = 0.28f),
+            )
             .clip(cardShape)
             .background(AirBoardColors.Surface)
             .border(1.dp, AirBoardColors.Border, cardShape)
-            .padding(20.dp),
+            .padding(if (compact) 16.dp else 20.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -358,24 +457,30 @@ private fun StatusCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            StatusPill(label = badge.first, dotColor = badge.second)
+            StatusPill(
+                label = badge.first,
+                statusColor = badge.second,
+                // 规范 2.2 状态徽标：共享中绿点带 8px 光晕；启动中蓝点 + 旋转指示
+                glow = badge.first == "共享中",
+                spinning = badge.first == "启动中",
+            )
         }
 
-        Spacer(Modifier.height(20.dp))
+        // 分区标题与内容间距 12（规范 1.3）
+        Spacer(Modifier.height(12.dp))
 
         InfoRow(
             label = "局域网地址",
             value = addressValue,
-            valueColor = when {
-                addressValue == "—" || addressValue == "未获取到局域网 IP" -> AirBoardColors.Warning
-                isRunning -> AirBoardColors.TextPrimary
-                else -> AirBoardColors.TextPrimary
-            },
+            // 空闲/错误/无 IP 时灰显（规范 2.2；「—」用 textMuted）
+            valueColor = if (isRunning && shareHost != null) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
             monospace = true,
+            // 窄屏（< 480dp）：状态行标签与值可两行排布（规范 4 节），避免地址在数字中间折行
+            stackOnCompact = true,
             trailing = if (addressCopyable) {
                 {
                     CopyChip(
-                        label = if (copiedField == FIELD_URL) "已复制" else "复制",
+                        label = "复制",
                         active = copiedField == FIELD_URL,
                         onClick = { onCopy(FIELD_URL, addressCopyText) },
                     )
@@ -388,6 +493,7 @@ private fun StatusCard(
         InfoRow(
             label = "端口",
             value = sharePort.toString(),
+            valueColor = if (isRunning) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
             monospace = true,
         )
         RowDivider()
@@ -400,7 +506,7 @@ private fun StatusCard(
             trailing = if (pairingCode != null) {
                 {
                     CopyChip(
-                        label = if (copiedField == FIELD_CODE) "已复制" else "复制",
+                        label = "复制",
                         active = copiedField == FIELD_CODE,
                         onClick = { onCopy(FIELD_CODE, pairingCode) },
                     )
@@ -414,6 +520,8 @@ private fun StatusCard(
             label = "在线客户端",
             value = "${if (isRunning) uiState.status.clients else 0} 台",
             valueColor = if (isRunning && uiState.status.clients > 0) AirBoardColors.Success else AirBoardColors.TextPrimary,
+            // 数字等宽，避免变化时推动布局（规范 1.2）
+            monospace = true,
         )
         RowDivider()
         InfoRow(
@@ -457,12 +565,14 @@ private fun StatusCard(
             isRunning -> SecondaryButton(
                 text = if (isStopping) "正在停止…" else "停止共享",
                 enabled = !uiState.busy,
+                loading = isStopping,
                 onClick = onStopSharing,
             )
-            isStopping -> PrimaryButton(text = "正在停止…", enabled = false, onClick = {})
+            isStopping -> PrimaryButton(text = "正在停止…", enabled = false, loading = true, onClick = {})
             uiState.busy || uiState.serverState is ServerState.Starting -> PrimaryButton(
                 text = "正在启动…",
                 enabled = false,
+                loading = true,
                 onClick = {},
             )
             uiState.serverState is ServerState.Error -> PrimaryButton(
@@ -479,21 +589,49 @@ private fun StatusCard(
 
         Spacer(Modifier.height(12.dp))
 
-        Text(
-            text = statusCaptionOf(uiState),
-            modifier = Modifier.fillMaxWidth(),
-            color = if (uiState.serverState is ServerState.Error) AirBoardColors.Danger else AirBoardColors.TextMuted,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            textAlign = TextAlign.Center,
-        )
-
-        if (copyFailed) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "复制失败，请手动记录上方信息",
+        val failure = uiState.serverState as? ServerState.Error
+        if (failure != null) {
+            // 规范 5 表 StatusCard 错误条：danger 左侧 3px 竖线 + 文案 + 重试按钮
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                color = AirBoardColors.Danger,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .heightIn(min = 20.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(AirBoardColors.Danger),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = failureTextOf(failure),
+                    modifier = Modifier.weight(1f),
+                    color = AirBoardColors.Danger,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .focusRing(cornerRadius = 8.dp)
+                        .clickable(role = Role.Button, onClick = onStartSharing),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "重试",
+                        color = AirBoardColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = statusCaptionOf(uiState),
+                modifier = Modifier.fillMaxWidth(),
+                color = AirBoardColors.TextMuted,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
@@ -507,8 +645,8 @@ private fun StatusCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(AirBoardColors.AccentSoft)
-                    .border(1.dp, AirBoardColors.Accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .background(AirBoardColors.Warning.copy(alpha = 0.12f))
+                    .border(1.dp, AirBoardColors.Warning.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                     .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -520,16 +658,21 @@ private fun StatusCard(
                     lineHeight = 19.sp,
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "关闭",
+                // 触摸目标 48×48dp（规范 4 节），视觉仍为小号文字按钮
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDismissNotice)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    color = AirBoardColors.Accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .focusRing(cornerRadius = 8.dp)
+                        .clickable(role = Role.Button, onClick = onDismissNotice),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "关闭",
+                        color = AirBoardColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
     }
@@ -537,7 +680,7 @@ private fun StatusCard(
 
 private fun statusBadgeOf(uiState: AirBoardUiState): Pair<String, Color> = when {
     uiState.serverState is ServerState.Running -> "共享中" to AirBoardColors.Success
-    uiState.serverState is ServerState.Stopping -> "停止中" to AirBoardColors.Info
+    uiState.serverState is ServerState.Stopping -> "停止中" to AirBoardColors.TextMuted
     uiState.serverState is ServerState.Starting -> "启动中" to AirBoardColors.Info
     uiState.serverState is ServerState.Error -> "启动失败" to AirBoardColors.Danger
     uiState.busy -> "启动中" to AirBoardColors.Info
@@ -545,37 +688,153 @@ private fun statusBadgeOf(uiState: AirBoardUiState): Pair<String, Color> = when 
 }
 
 private fun statusCaptionOf(uiState: AirBoardUiState): String = when {
-    uiState.serverState is ServerState.Running -> "共享中：同伴可在浏览器打开上方地址并输入配对码；画面只在本局域网内传输。"
+    uiState.serverState is ServerState.Running -> "共享中 · 让同伴连接同一 Wi-Fi 并访问上方地址"
     uiState.serverState is ServerState.Stopping -> "正在停止共享…"
-    uiState.busy || uiState.serverState is ServerState.Starting -> "正在请求录屏授权并启动本地服务…"
-    uiState.serverState is ServerState.Error -> "启动失败：${(uiState.serverState as ServerState.Error).message}"
-    else -> "点击后由系统弹窗请求录屏授权，同意后才会开始采集并启动本地服务。"
+    uiState.busy || uiState.serverState is ServerState.Starting -> "正在启动本地服务…"
+    else -> "点击后系统会弹出录屏授权"
+}
+
+/** 规范 5.1 文案基线：本地服务启动失败。 */
+internal const val FAILURE_CAPTION = "本地服务启动失败，请检查端口占用或稍后重试"
+
+/** Toast 内容（规范 5 表 Toast：底部居中、`surfaceRaised` + 1px 边框 + `radiusPill`）。 */
+private data class AppToast(val text: String, val isError: Boolean)
+
+/**
+ * 错误条文案（规范 5.1 / 5.2）：使用基线文案，并在可识别时附上端口范围。
+ *
+ * 服务端原因串形如「无法在端口 8080..8099 启动本地服务：<异常>」，
+ * 其中异常部分可能是异常类名，不外泄；端口范围是用户可据此处理的信息（裁决 Q4）。
+ */
+private fun failureTextOf(failure: ServerState.Error): String {
+    val portRange = Regex("端口\\s*(\\d+)\\.\\.(\\d+)").find(failure.message)?.groupValues
+    return if (portRange != null) {
+        "$FAILURE_CAPTION（端口 ${portRange[1]}–${portRange[2]}）"
+    } else {
+        FAILURE_CAPTION
+    }
+}
+
+/**
+ * 引导文案（规范 2.1 布局图底部 / 2.2 状态卡片内容表）。
+ *
+ * - 空闲：三步引导；
+ * - 启动中 / 停止中：隐藏；
+ * - 共享中：改为“让同伴访问 …”。
+ */
+private fun sharingGuideOf(uiState: AirBoardUiState): String? = when {
+    uiState.serverState is ServerState.Running ->
+        "让同伴访问上方地址并输入配对码，即可观看与批注；画面和标注只在局域网内传输。"
+    uiState.serverState is ServerState.Starting || uiState.serverState is ServerState.Stopping -> null
+    uiState.busy -> null
+    uiState.serverState is ServerState.Error -> null
+    else -> "第一步：点击开始共享 → 第二步：同一 Wi-Fi 下浏览器访问上方地址 → 第三步：输入配对码"
 }
 
 @Composable
-private fun StatusPill(label: String, dotColor: Color) {
+private fun StatusPill(
+    label: String,
+    statusColor: Color,
+    glow: Boolean = false,
+    spinning: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(AirBoardColors.SurfaceRaised)
-            .border(1.dp, AirBoardColors.Border, RoundedCornerShape(999.dp))
+            .background(statusColor.copy(alpha = 0.12f))
+            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(dotColor),
-        )
+        if (spinning) {
+            // 规范 2.2：启动中 = 蓝点 + 旋转指示
+            Spinner(size = 12.dp, color = statusColor, strokeWidth = 2.dp)
+        } else {
+            Box(
+                modifier = Modifier.size(if (glow) 16.dp else 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (glow) {
+                    // 规范 2.2：共享中绿点带 8px 光晕
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(statusColor.copy(alpha = 0.20f)),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(statusColor),
+                )
+            }
+        }
         Text(
             text = label,
-            color = AirBoardColors.TextMuted,
+            color = statusColor,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
         )
     }
+}
+
+/** 内联旋转指示器（规范 1.5 加载态 / 2.2 启动中徽标）：自绘 270° 圆弧，不引入图标库。 */
+@Composable
+private fun Spinner(
+    size: Dp,
+    color: Color,
+    strokeWidth: Dp = 2.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "airboard-spinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+        ),
+        label = "airboard-spinner-angle",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        val stroke = strokeWidth.toPx()
+        drawArc(
+            color = color,
+            startAngle = angle,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(this.size.width - stroke, this.size.height - stroke),
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/**
+ * 自绘焦点环（规范 1.5 / 4.1）：2px `accent` 外框 + 2px 偏移。
+ *
+ * Compose 无 `:focus-visible` 等价物，这里在元素获得键盘焦点时绘制 accent 描边；
+ * 焦点来源由前面的 `onFocusChanged` 监听后续第一个 focusTarget（`clickable` 内置）。
+ */
+@Composable
+internal fun Modifier.focusRing(cornerRadius: Dp): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { focused = it.isFocused }
+        .drawBehind {
+            if (focused) {
+                val stroke = 2.dp.toPx()
+                val offset = 2.dp.toPx()
+                drawRoundRect(
+                    color = AirBoardColors.Accent,
+                    topLeft = Offset(-offset, -offset),
+                    size = Size(size.width + offset * 2, size.height + offset * 2),
+                    cornerRadius = CornerRadius(cornerRadius.toPx()),
+                    style = Stroke(stroke),
+                )
+            }
+        }
 }
 
 @Composable
@@ -585,24 +844,64 @@ private fun CopyChip(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
+    // 触摸目标 48×48dp（规范 4 节），视觉仍为紧凑小芯片（内容可自然撑开，不裁切文字）
     Box(
         modifier = Modifier
-            .clip(shape)
-            .background(if (active) AirBoardColors.Success.copy(alpha = 0.18f) else AirBoardColors.SurfaceRaised)
-            .border(
-                width = 1.dp,
-                color = if (active) AirBoardColors.Success.copy(alpha = 0.45f) else AirBoardColors.Border,
-                shape = shape,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .focusRing(cornerRadius = 8.dp)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            color = if (active) AirBoardColors.Success else AirBoardColors.Accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-        )
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (active) AirBoardColors.Success.copy(alpha = 0.14f) else AirBoardColors.SurfaceRaised)
+                .border(
+                    width = 1.dp,
+                    color = if (active) AirBoardColors.Success.copy(alpha = 0.35f) else AirBoardColors.Border,
+                    shape = shape,
+                )
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                // 复制成功时短暂显示对勾图标（规范 2.2 复制反馈 / 1.5.5 自绘图标）
+                Box(
+                    modifier = Modifier.size(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (active) {
+                        Canvas(modifier = Modifier.size(12.dp)) {
+                            val stroke = 1.8.dp.toPx()
+                            val w = size.width
+                            val h = size.height
+                            drawLine(
+                                color = AirBoardColors.Success,
+                                start = Offset(w * 0.15f, h * 0.55f),
+                                end = Offset(w * 0.42f, h * 0.82f),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = AirBoardColors.Success,
+                                start = Offset(w * 0.42f, h * 0.82f),
+                                end = Offset(w * 0.85f, h * 0.20f),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = label,
+                    color = if (active) AirBoardColors.Success else AirBoardColors.Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 
@@ -613,28 +912,66 @@ private fun InfoRow(
     valueColor: Color = AirBoardColors.TextPrimary,
     monospace: Boolean = false,
     large: Boolean = false,
+    stackOnCompact: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val compact = LocalCompactHome.current
+    if (compact && stackOnCompact) {
+        // 规范 4 节窄屏：状态行标签与值同行或两行（标签一行、值 + 操作一行）
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = label,
+                color = AirBoardColors.TextMuted,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = value,
+                    modifier = Modifier.weight(1f),
+                    color = valueColor,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Normal,
+                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
+                )
+                if (trailing != null) {
+                    Spacer(Modifier.width(8.dp))
+                    trailing()
+                }
+            }
+        }
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
+            // label 角色：13 / 18 / 500（规范 1.2）
             text = label,
             color = AirBoardColors.TextMuted,
             fontSize = 13.sp,
             lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             modifier = Modifier.weight(1f),
             color = valueColor,
-            fontSize = if (large) 26.sp else 15.sp,
-            lineHeight = if (large) 32.sp else 22.sp,
-            fontWeight = if (large) FontWeight.Bold else FontWeight.Medium,
+            fontSize = if (large) 32.sp else 15.sp,
+            lineHeight = if (large) 38.sp else 22.sp,
+            // body 15/22/400；配对码 code 32/38/700（规范 1.2）
+            fontWeight = if (large) FontWeight.Bold else FontWeight.Normal,
             fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-            letterSpacing = if (large) 4.sp else 0.sp,
+            // code 角色字距 0.18em（32sp × 0.18 ≈ 5.76sp）；其余角色无字距
+            letterSpacing = if (large) 5.76.sp else 0.sp,
             textAlign = TextAlign.End,
         )
         if (trailing != null) {
@@ -660,32 +997,61 @@ internal fun PrimaryButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    loading: Boolean = false,
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(12.dp)
+    val containerColor = when {
+        !enabled -> AirBoardColors.PrimaryDisabled
+        pressed -> AirBoardColors.AccentPressed
+        // 规范 1.5：Primary 悬停 #FF7D4D
+        hovered -> AirBoardColors.AccentHover
+        else -> AirBoardColors.Accent
+    }
+    val contentColor = if (enabled) {
+        AirBoardColors.OnAccent
+    } else {
+        AirBoardColors.OnAccent.copy(alpha = 0.45f)
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = AirBoardColors.Accent,
-            contentColor = AirBoardColors.OnAccent,
-            disabledContainerColor = AirBoardColors.Accent.copy(alpha = 0.35f),
-            disabledContentColor = AirBoardColors.OnAccent.copy(alpha = 0.7f),
-        ),
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 0.dp,
-            pressedElevation = 0.dp,
-            disabledElevation = 0.dp,
-        ),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+            .height(52.dp)
+            .graphicsLayer {
+                val scale = if (pressed && enabled) 0.98f else 1f
+                scaleX = scale
+                scaleY = scale
+            }
+            .focusRing(cornerRadius = 12.dp)
+            .clip(shape)
+            .background(containerColor)
+            .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // 规范 1.5：加载态按钮内联小旋转指示器 + 文案切换
+            if (loading) {
+                Spinner(size = 16.dp, color = contentColor, strokeWidth = 2.dp)
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -694,24 +1060,51 @@ internal fun SecondaryButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    loading: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val shape = RoundedCornerShape(12.dp)
+    val containerColor = if (enabled && hovered) {
+        // 规范 1.5：Secondary 悬停底色 #262B36
+        AirBoardColors.SecondaryHover
+    } else {
+        AirBoardColors.SurfaceRaised
+    }
+    val borderColor = if (enabled && hovered) AirBoardColors.BorderStrong else AirBoardColors.Border
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .focusRing(cornerRadius = 12.dp)
             .clip(shape)
-            .background(AirBoardColors.SurfaceRaised)
-            .border(1.dp, AirBoardColors.BorderStrong, shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .background(containerColor)
+            .border(1.dp, borderColor, shape)
+            .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (enabled) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (loading) {
+                Spinner(size = 16.dp, color = AirBoardColors.TextPrimary, strokeWidth = 2.dp)
+            }
+            Text(
+                text = text,
+                color = AirBoardColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -726,6 +1119,7 @@ private fun AnnotationPreviewCard(
     frameWidth: Int,
     frameHeight: Int,
 ) {
+    val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
     val boardShape = RoundedCornerShape(12.dp)
     val aspectRatio = previewAspectRatio(frameWidth, frameHeight)
@@ -733,10 +1127,17 @@ private fun AnnotationPreviewCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // 卡片阴影 0 8px 24px rgba(0,0,0,0.28)（规范 1.4）
+            .shadow(
+                elevation = 12.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.28f),
+                spotColor = Color.Black.copy(alpha = 0.28f),
+            )
             .clip(cardShape)
             .background(AirBoardColors.Surface)
             .border(1.dp, AirBoardColors.Border, cardShape)
-            .padding(16.dp),
+            .padding(if (compact) 16.dp else 20.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -763,7 +1164,8 @@ private fun AnnotationPreviewCard(
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
                 .clip(boardShape)
-                .background(Color(0xFF0A0C10))
+                // 画布底色使用既有令牌（不新增设计令牌）
+                .background(AirBoardColors.Background)
                 .border(1.dp, AirBoardColors.Border, boardShape),
         ) {
             if (strokes.strokes.isEmpty()) {

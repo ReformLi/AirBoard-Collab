@@ -132,18 +132,57 @@ internal fun desktopOverlayModeLabel(mode: FloatingOverlayMode): String =
 /** 置顶层工具栏按屏幕缩放因子放大后的逻辑尺寸。 */
 internal data class DesktopOverlayToolbarSize(val width: Int, val height: Int)
 
+/** 工具栏放大上限（裁决 Q10：scale 上限 1.5，超过时按 1.5 放大）。 */
+internal const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCALE: Float = 1.5f
+
+/** 工具栏面板占屏幕面积上限（裁决 Q10：不超过约 30%）。 */
+private const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCREEN_AREA_FRACTION: Double = 0.30
+
+/** 2.6 基准面板尺寸（未放大时的逻辑尺寸）。 */
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 292
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 108
+
+/**
+ * 计算工具栏生效缩放因子（裁决 Q10 / P6）：
+ * - 非有限值或 ≤ 0 时按 1.0 处理；
+ * - 上限 1.5（2.0 等高缩放屏按 1.5 放大，避免按钮过大）；
+ * - 提供屏幕尺寸时，若放大后面板面积超过屏幕面积约 30%，进一步收缩（不低于 1.0）。
+ */
+internal fun desktopOverlayToolbarScale(
+    scaleFactor: Float,
+    screenBounds: Rectangle? = null,
+    baseWidth: Int = DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH,
+    baseHeight: Int = DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT,
+): Float {
+    val raw = if (scaleFactor.isFinite() && scaleFactor > 0f) scaleFactor else 1f
+    var factor = raw.coerceAtMost(DESKTOP_OVERLAY_TOOLBAR_MAX_SCALE)
+    if (screenBounds != null && screenBounds.width > 0 && screenBounds.height > 0) {
+        val screenArea = screenBounds.width.toDouble() * screenBounds.height.toDouble()
+        val baseArea = baseWidth.toDouble() * baseHeight.toDouble()
+        if (baseArea > 0.0) {
+            val areaLimit = kotlin.math.sqrt(
+                DESKTOP_OVERLAY_TOOLBAR_MAX_SCREEN_AREA_FRACTION * screenArea / baseArea,
+            ).toFloat()
+            if (areaLimit.isFinite() && areaLimit > 0f && factor > areaLimit) {
+                factor = maxOf(1f, areaLimit)
+            }
+        }
+    }
+    return factor
+}
+
 /**
  * 按屏幕缩放因子放大工具栏尺寸（保持 2.6 节基准比例），解决 4K / 高缩放屏上工具栏过小、难以点击的问题。
  *
  * @param scale 屏幕缩放因子（`GraphicsConfiguration.defaultTransform.scaleX`）；
- *              非有限值或 ≤ 0 时按 1.0 处理，结果不小于基准尺寸。
+ *              非有限值或 ≤ 0 时按 1.0 处理；上限 1.5（裁决 Q10）；结果不小于基准尺寸。
  */
 internal fun desktopOverlayToolbarSize(
     baseWidth: Int,
     baseHeight: Int,
     scale: Float,
 ): DesktopOverlayToolbarSize {
-    val factor = if (scale.isFinite() && scale > 0f) scale else 1f
+    val factor = desktopOverlayToolbarScale(scale, null, baseWidth, baseHeight)
     return DesktopOverlayToolbarSize(
         width = (baseWidth * factor).roundToInt().coerceAtLeast(baseWidth),
         height = (baseHeight * factor).roundToInt().coerceAtLeast(baseHeight),
@@ -172,12 +211,23 @@ internal fun desktopOverlayBounds(screen: DesktopScreenInfo?): Rectangle? {
 internal const val DESKTOP_OVERLAY_TOOLBAR_MARGIN_RIGHT: Int = 12
 internal const val DESKTOP_OVERLAY_TOOLBAR_MARGIN_BOTTOM: Int = 72
 
-/** 计算工具栏窗口位置（屏幕逻辑坐标）；尺寸来自工具栏面板常量。 */
+/**
+ * 计算工具栏窗口位置（屏幕逻辑坐标）；尺寸来自工具栏面板常量。
+ *
+ * P6：右 12 / 下 72 的边距随生效缩放因子同步放大（`right = 12 * scale`、`bottom = 72 * scale`），
+ * 且缩放因子同样受 Q10 上限 1.5 与占屏面积约束（与面板尺寸使用同一函数）。
+ */
 internal fun desktopOverlayToolbarLocation(
     screen: Rectangle,
     toolbarWidth: Int,
     toolbarHeight: Int,
-): java.awt.Point = java.awt.Point(
-    screen.x + screen.width - toolbarWidth - DESKTOP_OVERLAY_TOOLBAR_MARGIN_RIGHT,
-    screen.y + screen.height - toolbarHeight - DESKTOP_OVERLAY_TOOLBAR_MARGIN_BOTTOM,
-)
+    scaleFactor: Float = 1f,
+): java.awt.Point {
+    val factor = desktopOverlayToolbarScale(scaleFactor, screen)
+    val marginRight = (DESKTOP_OVERLAY_TOOLBAR_MARGIN_RIGHT * factor).roundToInt()
+    val marginBottom = (DESKTOP_OVERLAY_TOOLBAR_MARGIN_BOTTOM * factor).roundToInt()
+    return java.awt.Point(
+        screen.x + screen.width - toolbarWidth - marginRight,
+        screen.y + screen.height - toolbarHeight - marginBottom,
+    )
+}

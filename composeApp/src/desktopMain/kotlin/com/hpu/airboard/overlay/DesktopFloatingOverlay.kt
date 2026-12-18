@@ -9,7 +9,9 @@ import com.hpu.airboard.host.FloatingOverlayMode
 import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.desktopOverlayBounds
 import com.hpu.airboard.host.desktopOverlayToolbarLocation
+import com.hpu.airboard.host.desktopOverlayToolbarScale
 import com.hpu.airboard.host.desktopOverlayToolbarSize
+import com.hpu.airboard.host.hasFinishedStrokeFrom
 import com.hpu.airboard.platform.currentEpochMs
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
@@ -28,7 +30,10 @@ import java.awt.Color
 import java.awt.EventQueue
 import java.awt.GraphicsDevice
 import java.awt.GraphicsEnvironment
+import java.awt.KeyEventDispatcher
+import java.awt.KeyboardFocusManager
 import java.awt.Rectangle
+import java.awt.event.KeyEvent
 import javax.swing.JWindow
 
 /** PC 桌面置顶批注层状态（首页入口卡片展示与交互）。 */
@@ -42,6 +47,8 @@ internal data class DesktopFloatingOverlayState(
     val mode: FloatingOverlayMode = FloatingOverlayMode.VIEWING,
     val tool: Tool = Tool.PEN,
     val lineWidth: Int = FloatingOverlayDrawState.DEFAULT_LINE_WIDTH,
+    /** 是否存在自己（clientId=desktop-overlay）的已完成笔画；无时撤销按钮禁用（规范 2.7 / Q7）。 */
+    val canUndo: Boolean = false,
     /** 最近一次操作失败/被拒绝的提示（显示在入口卡片，成功操作后清除）。 */
     val message: String? = null,
 )
@@ -78,6 +85,13 @@ internal object DesktopFloatingOverlay {
     private var lastRevision: Long = -1L
     private var lastDrawMs: Long = 0L
 
+    /** 全局 Esc 监听（仅置顶层可见且处于绘制模式时注册；见规范 4.1 / 裁决 Q9）。 */
+    private var escapeDispatcher: KeyEventDispatcher? = null
+
+    /** 置顶层显示失败时的固定文案（规范 5.1 / 5.2：不暴露异常类名/堆栈）。 */
+    private const val OVERLAY_SHOW_FAILED_MESSAGE: String =
+        "无法显示置顶批注层：当前系统窗口透明支持异常，请检查显示设置后重试"
+
     // ------------------------------------------------------------------------
     // 入口卡片调用的公开操作
     // ------------------------------------------------------------------------
@@ -105,7 +119,8 @@ internal object DesktopFloatingOverlay {
         try {
             EventQueue.invokeAndWait { result = showOnEdt(controller, screen) }
         } catch (t: Throwable) {
-            reportMessage("无法显示置顶批注层：${t.message ?: t.javaClass.simpleName}")
+            // P2：固定文案，不暴露异常 message / 类名
+            reportMessage(OVERLAY_SHOW_FAILED_MESSAGE)
             result = false
         }
         return result
@@ -166,7 +181,8 @@ internal object DesktopFloatingOverlay {
             true
         } catch (t: Throwable) {
             detachWindows()
-            reportMessage("无法显示置顶批注层：${t.message ?: t.javaClass.simpleName}")
+            // P2：固定文案（发生了什么 + 下一步），不暴露异常类名/堆栈
+            reportMessage(OVERLAY_SHOW_FAILED_MESSAGE)
             false
         }
     }
@@ -198,11 +214,12 @@ internal object DesktopFloatingOverlay {
         window.bounds = bounds
         window.contentPane = view
 
-        val scale = screenScaleFactor(bounds)
+        // Q10 / P6：生效缩放因子不超过 1.5 且面板占屏面积 ≤ 约 30%，边距与尺寸随同一因子放大
+        val scale = desktopOverlayToolbarScale(screenScaleFactor(bounds), bounds)
         val toolbar = DesktopOverlayToolbarView(scale) { action -> handleToolbarAction(action) }
         val baseSize = DesktopOverlayToolbarView.preferredPanelSize()
         val size = desktopOverlayToolbarSize(baseSize.width, baseSize.height, scale)
-        val location = desktopOverlayToolbarLocation(bounds, size.width, size.height)
+        val location = desktopOverlayToolbarLocation(bounds, size.width, size.height, scale)
         val toolbarWin = JWindow()
         toolbarWin.background = Color(0, 0, 0, 0)
         toolbarWin.isAlwaysOnTop = true
@@ -227,6 +244,7 @@ internal object DesktopFloatingOverlay {
                 message = null,
                 tool = Tool.PEN,
                 lineWidth = FloatingOverlayDrawState.DEFAULT_LINE_WIDTH,
+                canUndo = false,
             )
         }
         applyState()
@@ -262,6 +280,13 @@ internal object DesktopFloatingOverlay {
         view.updateSnapshot(latest)
         lastRevision = latest.revision
         lastDrawMs = currentEpochMs()
+        // P1 / Q7：撤销可用性随快照实时刷新（clientId=desktop-overlay 且 finished 的笔画）
+        val canUndo = latest.hasFinishedStrokeFrom(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
+        val current = _state.value
+        if (current.canUndo != canUndo) {
+            _state.update { it.copy(canUndo = canUndo) }
+            toolbarView?.render(current.mode, current.tool, current.lineWidth, canUndo)
+        }
     }
 
     private fun handleToolbarAction(action: DesktopToolbarAction) {
@@ -280,7 +305,10 @@ internal object DesktopFloatingOverlay {
             DesktopToolbarAction.WIDTH_4 -> selectLineWidth(4)
             DesktopToolbarAction.WIDTH_8 -> selectLineWidth(8)
             DesktopToolbarAction.UNDO ->
-                controller?.submitLocalUndo(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
+                // 无可撤销笔画时本地拦截，不发送 undo（规范 2.7 / 3.4）
+                if (_state.value.canUndo) {
+                    controller?.submitLocalUndo(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
+                }
 
             DesktopToolbarAction.CLEAR -> {
                 overlayView?.finishActiveGesture()
@@ -312,7 +340,42 @@ internal object DesktopFloatingOverlay {
         val visible = current.attached && !current.hidden
         overlayWindow?.isVisible = visible
         toolbarWindow?.isVisible = visible
-        toolbarView?.render(current.mode, current.tool, current.lineWidth)
+        toolbarView?.render(current.mode, current.tool, current.lineWidth, current.canUndo)
+        // Q9：仅置顶层可见且处于绘制模式时注册全局 Esc 拦截；其余情况不安装（不拦截任何键）
+        if (visible && current.mode == FloatingOverlayMode.DRAWING) {
+            installEscapeDispatcher()
+        } else {
+            removeEscapeDispatcher()
+        }
+    }
+
+    /**
+     * Q9：全局 `KeyEventDispatcher` 实现 Esc 退出绘制。
+     * - 仅置顶层可见时注册（退出绘制 / 隐藏 / 关闭时移除）；
+     * - 仅在绘制模式拦截 Esc：调用“完成”逻辑（退出绘制、恢复穿透）并消费事件（返回 true）；
+     * - 非绘制模式或隐藏时不拦截任何按键（返回 false）。
+     */
+    private fun installEscapeDispatcher() {
+        if (escapeDispatcher != null) return
+        val dispatcher = KeyEventDispatcher { event ->
+            if (event.id != KeyEvent.KEY_PRESSED || event.keyCode != KeyEvent.VK_ESCAPE) {
+                return@KeyEventDispatcher false
+            }
+            val current = _state.value
+            if (!current.attached || current.hidden || current.mode != FloatingOverlayMode.DRAWING) {
+                return@KeyEventDispatcher false
+            }
+            setDrawingMode(false)
+            true
+        }
+        escapeDispatcher = dispatcher
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher)
+    }
+
+    private fun removeEscapeDispatcher() {
+        val dispatcher = escapeDispatcher ?: return
+        escapeDispatcher = null
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher)
     }
 
     private fun detachWindows() {
@@ -320,6 +383,7 @@ internal object DesktopFloatingOverlay {
         strokesJob = null
         lifecycleJob?.cancel()
         lifecycleJob = null
+        removeEscapeDispatcher()
 
         // 退出前以最后采样点收尾进行中笔画，避免悬挂
         overlayView?.finishActiveGesture()
@@ -344,7 +408,13 @@ internal object DesktopFloatingOverlay {
         }
 
         _state.update {
-            it.copy(attached = false, hidden = false, mode = FloatingOverlayMode.VIEWING, message = null)
+            it.copy(
+                attached = false,
+                hidden = false,
+                mode = FloatingOverlayMode.VIEWING,
+                canUndo = false,
+                message = null,
+            )
         }
     }
 

@@ -8,9 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import com.hpu.airboard.core.AppConfig
 import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.host.AirBoardController
 import com.hpu.airboard.host.FLOATING_OVERLAY_UNSUPPORTED_MESSAGE
@@ -19,6 +21,7 @@ import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.FloatingOverlayWindowType
 import com.hpu.airboard.host.floatingOverlayWindowFlags
 import com.hpu.airboard.host.floatingOverlayWindowType
+import com.hpu.airboard.host.hasFinishedStrokeFrom
 import com.hpu.airboard.host.isFloatingOverlaySupported
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
@@ -133,7 +136,9 @@ object AndroidFloatingOverlay {
         }
 
         override fun onUndo() {
-            // 与浏览器 undo 语义一致：只撤销自己（本地 clientId）最近一条已完成笔画，不影响进行中笔画
+            // 与浏览器 undo 语义一致：只撤销自己（本地 clientId）最近一条已完成笔画，不影响进行中笔画；
+            // 无可撤销笔画时本地拦截，不发送 undo（规范 2.6 / 3.4）
+            if (!drawState.canUndo) return
             controllerRef?.submitLocalUndo()
         }
 
@@ -388,6 +393,12 @@ object AndroidFloatingOverlay {
                 lastRevision = latest.revision
                 lastDrawMs = SystemClock.elapsedRealtime()
                 view.updateSnapshot(latest)
+                // A3 / Q7：撤销可用性随快照实时刷新（clientId=android-overlay 且 finished 的笔画）
+                val canUndo = latest.hasFinishedStrokeFrom(AppConfig.LOCAL_OVERLAY_CLIENT_ID)
+                if (drawState.canUndo != canUndo) {
+                    drawState = drawState.withUndoAvailable(canUndo)
+                    toolbarView?.render(drawState)
+                }
             }
         }
     }
@@ -460,6 +471,12 @@ object AndroidFloatingOverlay {
         }
     }
 
+    /**
+     * 工具栏定位基准的可用区尺寸（像素，裁决 Q8）：
+     * - API 30+ 统一使用 `currentWindowMetrics.bounds`（已扣系统栏的可用区，而非物理屏幕）；
+     * - API 26–29 无 `currentWindowMetrics`，回退到 `Display.getMetrics`（同样排除导航栏的可用区），
+     *   不再使用 `resources.displayMetrics` 的物理屏幕尺寸，保证底部 72dp 基准一致。
+     */
     private fun currentScreenSize(manager: WindowManager): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
@@ -467,8 +484,10 @@ object AndroidFloatingOverlay {
                 return bounds.width() to bounds.height()
             }
         }
-        val metrics = appContextRef?.resources?.displayMetrics
-        return (metrics?.widthPixels ?: 0) to (metrics?.heightPixels ?: 0)
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        runCatching { manager.defaultDisplay.getMetrics(metrics) }
+        return metrics.widthPixels to metrics.heightPixels
     }
 
     private fun dp(value: Int): Int =

@@ -254,7 +254,9 @@ class AirBoardController(
             is ServerStartResult.Failure -> {
                 runCatching { host.stopScreenCapture() }
                 runCatching { capture.stop() }
-                _ui.update { it.copy(notice = "本地服务启动失败：${started.reason}") }
+                // 服务启动失败由首页主状态卡片的错误条呈现（规范 5 表 StatusCard 错误行）：
+                // `danger` 竖线 + 基线文案 + 重试按钮；此处不再重复写入 notice，
+                // 也不外泄服务端原因串中的异常细节。
             }
         }
     }

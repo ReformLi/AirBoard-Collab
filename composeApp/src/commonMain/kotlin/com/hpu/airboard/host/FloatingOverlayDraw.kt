@@ -1,6 +1,7 @@
 package com.hpu.airboard.host
 
 import com.hpu.airboard.core.AppConfig
+import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
 import kotlin.math.hypot
@@ -22,11 +23,13 @@ internal enum class FloatingOverlayMode {
     DRAWING,
 }
 
-/** 悬浮层绘制状态（模式 / 当前工具 / 当前线宽）。 */
+/** 悬浮层绘制状态（模式 / 当前工具 / 当前线宽 / 是否可撤销）。 */
 internal data class FloatingOverlayDrawState(
     val mode: FloatingOverlayMode = FloatingOverlayMode.VIEWING,
     val tool: Tool = Tool.PEN,
     val lineWidth: Int = DEFAULT_LINE_WIDTH,
+    /** 是否存在自己（对应 clientId）的已完成笔画；无时撤销按钮禁用（规范 2.6 / 3.4 / Q7）。 */
+    val canUndo: Boolean = false,
 ) {
     /** 当前是否处于绘制模式。 */
     val isDrawing: Boolean get() = mode == FloatingOverlayMode.DRAWING
@@ -48,11 +51,22 @@ internal data class FloatingOverlayDrawState(
     fun selectLineWidth(newWidth: Int): FloatingOverlayDrawState =
         if (AppConfig.isValidLineWidth(newWidth)) copy(lineWidth = newWidth) else this
 
+    /** 更新撤销按钮可用性（由本地 StrokeSnapshot 派生，不影响模式/工具/线宽）。 */
+    fun withUndoAvailable(canUndo: Boolean): FloatingOverlayDrawState = copy(canUndo = canUndo)
+
     companion object {
         /** 默认线宽档位，与浏览器初始值一致。 */
         const val DEFAULT_LINE_WIDTH: Int = 4
     }
 }
+
+/**
+ * 撤销按钮可用性判定（规范 2.6 / 2.7 / 裁决 Q7）：
+ * 是否存在归属 [clientId]（Android 为 `android-overlay`，PC 为 `desktop-overlay`）的已完成笔画；
+ * 数据来自本地 [StrokeSnapshot]。
+ */
+internal fun StrokeSnapshot.hasFinishedStrokeFrom(clientId: String): Boolean =
+    strokes.any { it.clientId == clientId && it.finished }
 
 /**
  * 视图坐标 → 归一化坐标：`x / width, y / height`，裁剪到 `[0, 1]`。

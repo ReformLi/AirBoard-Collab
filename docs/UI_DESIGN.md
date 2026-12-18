@@ -80,7 +80,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | `radiusMd` | 12px | 工具按钮、输入框、次级按钮 |
 | `radiusLg` | 16px | 卡片、遮罩面板、工具栏容器 |
 | `radiusXl` | 20px | 首页主状态卡片（可选） |
-| `radiusPill` | 999px | 状态胶囊、主按钮（可选全圆角） |
+| `radiusPill` | 999px | 状态胶囊、主按钮（可选全圆角）、Toast |
 
 - 默认描边 1px `border`；悬停/聚焦 1px `borderStrong` 或 2px `accent` 外发光（`0 0 0 3px rgba(255,107,53,0.25)`）。
 - 阴影保持轻柔：卡片 `0 8px 24px rgba(0,0,0,0.28)`；工具栏/遮罩面板 `0 12px 32px rgba(0,0,0,0.40)`。
@@ -91,10 +91,10 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | --- | --- | --- | --- | --- | --- |
 | Primary | ≥ 48px（Compose）/ 48px（Web） | 水平 20 | `accent` | `onAccent`，600 | 悬停 `#FF7D4D`；按下 `accentPressed` 且 `scale(0.98)`；禁用 `#4A3A33` + 文字 45% 透明度 |
 | Secondary | 44–48px | 水平 16 | `surfaceRaised` | `text` | 悬停底色 `#262B36` + 描边 `borderStrong`；禁用透明度 0.45 |
-| Ghost/Icon | 触摸区 ≥ 44px（视觉 36–40px） | 0 | 透明 | `textMuted` | 悬停 `surfaceRaised` + 图标 `text`；选中 `accentSoft` + 图标 `accent`；禁用透明度 0.35 |
+| Ghost/Icon | 触摸区 ≥ 44px（视觉 36–40px） | 0 | 透明 | `textMuted` | 悬停 `surfaceRaised` + 图标 `text`；选中 `accentSoft` + 图标 `accent`；禁用透明度 0.38 |
 | Danger | 同 Secondary | 同 Secondary | `rgba(242,85,90,0.14)` | `danger` | 仅用于“确认清空”弹层按钮 |
 
-- 主按钮同一屏只出现一个（首页“开始共享”）。按钮文字使用动词短语，不使用“确定/提交”这类泛化文案。
+- 每个卡片/区域内最多出现一个 Primary 按钮：首页主状态卡的“开始共享”与悬浮/置顶批注层入口卡的“开启…”分属不同卡片，各自区域内唯一。按钮文字使用动词短语，不使用“确定/提交”这类泛化文案。
 - 焦点可见：Web 使用 `:focus-visible` 2px `accent` 外框；Compose 使用 `focusable` + 自定义指示或在交互组件中使用默认焦点高亮并确保对比度。
 - 加载态：按钮内联小旋转指示器 + 文案切换（如“正在启动…”），保持按钮宽度不跳动。
 
@@ -129,7 +129,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 │  免安装的局域网同屏与实时批注工具              │  ← body muted
 │                                              │
 │  ┌────────────────────────────────────────┐  │
-│  │ 服务状态  [● 未共享 / 共享中 / …]       │  │  ← 主状态卡片（surface, radiusLg）
+│  │ 服务状态  [● 未共享 / 共享中 / …]       │  │  ← 主状态卡片（surface, radiusXl 20px）
 │  │                                        │  │
 │  │ 局域网地址     192.168.1.23:8080  [复制]│  │  ← 一键复制完整 URL
 │  │ 配 对 码       246810            [复制] │  │  ← code 字号，复制 6 位数字
@@ -208,7 +208,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 ### 2.6 悬浮批注层工具栏（Phase 3-2 子批次 1，Android 独立悬浮小窗口）
 
-> 工具栏为独立 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），贴屏幕右下角（右边距 12dp、下边距 72dp，避开手势/导航区）；仅复用 1.1 既有令牌，不新增颜色/字号；不引入图标库，使用 12sp 中文短标签。
+> 工具栏为独立 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），贴屏幕右下角（右边距 12dp、下边距 72dp，避开手势/导航区；**下边距以可用区底部为准**（`currentWindowMetrics.bounds`），而非物理屏幕底部）；仅复用 1.1 既有令牌，不新增颜色/字号；不引入图标库，使用 12sp 中文短标签。
 
 **布局**（2 行 × 5 键，按钮 52dp × 44dp，间距 4dp，面板内边距 8dp，面板约 292dp × 108dp）：
 
@@ -226,7 +226,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 工具/线宽选中 | 底色 `accentSoft`（`rgba(255,107,53,0.14)` ≈ `0x24FF6B35`）、文字 `accent`（#FF6B35）、加粗 |
 | 模式键（观看） | 文案“编辑”，底色 `surfaceRaised`、文字 `accent`、加粗（提示可进入绘制） |
 | 模式键（绘制） | 文案“完成”，底色实心 `accent`（#FF6B35）、文字 `onAccent`（#1A0F0A）、加粗（强调当前拦截触摸，需显式退出） |
-| 撤销 / 清空 | 默认按钮样式，文字 `text`；撤销在“自己无已完成笔画”时禁用（`opacity 0.35`、不可点击，与浏览器 3.4 一致）；清空**无二次确认**：悬浮工具栏是覆盖在演示内容上的轻量自绘面板，确认弹层会遮挡标注内容、中断演示节奏，因此直接执行“清空后不可撤销”（与浏览器页面 3.4 的确认交互不同——浏览器页面独立、空间充足，可承载确认条） |
+| 撤销 / 清空 | 默认按钮样式，文字 `text`；撤销在“自己无已完成笔画”时禁用（`opacity 0.38`、不可点击，与浏览器 3.4 一致）——**判定口径：Android 以 `clientId = android-overlay` 的 finished 笔画为准**，数据来自本地 StrokeSnapshot；清空**无二次确认**：悬浮工具栏是覆盖在演示内容上的轻量自绘面板，确认弹层会遮挡标注内容、中断演示节奏，因此直接执行“清空后不可撤销”（与浏览器页面 3.4 的确认交互不同——浏览器页面独立、空间充足，可承载确认条） |
 
 **交互与状态**：
 
@@ -248,7 +248,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 显示中 `ACTIVE` | 置顶层已创建且未隐藏 | “置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“完成”恢复穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。” | Secondary「关闭置顶批注层」 | “隐藏置顶批注层” Switch（默认**关**） |
 | 已隐藏 `HIDDEN` | 用户打开“隐藏置顶批注层” | “置顶批注层已隐藏：屏幕上不显示标注，采集画面也不含标注。” | Secondary「关闭置顶批注层」 | “隐藏置顶批注层” Switch（开） |
 
-- **工具栏（PC）**：完全复用 2.6 的布局、尺寸（面板 292×108、按钮 52×44、间距 4、内边距 8、圆角 14）与颜色令牌（`#0E1014` 90%、`#2A2F3A` 描边、`accentSoft` 选中、实心 `accent` “完成”）；撤销在“自己无已完成笔画”时禁用（与浏览器 3.4、Android 悬浮工具栏一致）；区别仅在实现技术（AWT 自绘 `JWindow`，与置顶层同一套绘制，避免 Compose 透明窗口在 Windows 强制 `alpha=1` 阻止穿透）与定位方式（逻辑像素右下角，右 12 / 下 72）；**工具栏尺寸与绘制按屏幕缩放因子适配**（`defaultTransform.scaleX`，1.0 / 1.5 / 2.0 等比放大，保持 2.6 视觉比例，避免 4K / 高缩放屏上按钮过小）；
+- **工具栏（PC）**：完全复用 2.6 的布局、尺寸（面板 292×108、按钮 52×44、间距 4、内边距 8、圆角 14）与颜色令牌（`#0E1014` 90%、`#2A2F3A` 描边、`accentSoft` 选中、实心 `accent` “完成”）；撤销在“自己无已完成笔画”时禁用（与浏览器 3.4、Android 悬浮工具栏一致）——**判定口径：PC 以 `clientId = desktop-overlay` 的 finished 笔画为准**，数据来自本地 StrokeSnapshot；区别仅在实现技术（AWT 自绘 `JWindow`，与置顶层同一套绘制，避免 Compose 透明窗口在 Windows 强制 `alpha=1` 阻止穿透）与定位方式（逻辑像素右下角，右 12 / 下 72）；**工具栏尺寸与绘制按屏幕缩放因子适配**（`defaultTransform.scaleX`，1.0 / 1.5 / 2.0 等比放大，保持 2.6 视觉比例，避免 4K / 高缩放屏上按钮过小；**放大上限 1.5**，超过时按 1.5 放大；面板占屏比例不超过约 30%）；
 - **观看模式视觉**：与 Android 一致，透明置顶、无 chrome，只绘制标注；Windows 上透明区域点击穿透，笔画像素与工具栏仍拦截点击；
 - **隐藏开关**：仅 `ACTIVE` / `HIDDEN` 显示，左侧两行文案“隐藏置顶批注层” + “开启后隐藏置顶批注层：屏幕上不显示标注，采集画面不含标注（默认关闭）”；隐藏不销毁窗口与订阅，恢复立即显示当前标注；
 - **错误提示**：开启失败（未共享、无采集屏、透明窗口创建失败）时在说明文案下方显示一行 `warning` 色 12sp/17 提示，成功操作后清除；不弹窗、不崩溃。
@@ -280,8 +280,8 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 - 根容器 `100dvh`，`display: flex; flex-direction: column`，`overflow: hidden`。舞台区 `flex: 1; min-height: 0`，在剩余空间内按帧宽高比最大化显示（contain），不裁切、不拉伸。
 - 顶栏高 56px，底色 `surface`，底边 1px `border`，左右内边距 16–20px；左侧品牌名（窄屏可隐藏副标题“同屏批注”），右侧依次为：连接状态胶囊、在线人数（`≥ 640px` 显示）、标注权限徽标（只读时显示黄色 `只读观看`）、画面尺寸（`≥ 1100px` 显示）。
-- 舞台背景可使用 `#08090C` 与极淡棋盘/径向渐变；画面容器带 1px `border` 与 `radiusMd`，溢出隐藏；无画面时在容器内显示占位图标（内联 SVG：显示器轮廓）+ “等待发起端画面…”。
-- 工具栏悬浮在舞台底部居中（距底部 20px，`padding-bottom: env(safe-area-inset-bottom)`），不与画面重叠时遮住关键区域可接受；移动端（`< 640px`）改为底部固定条，宽度 100%，贴安全区，允许横向滚动。
+- 舞台背景可使用 `#08090C` 与极淡棋盘/径向渐变；画面容器带 1px `border` 与 `radiusMd`，溢出隐藏；无画面时在容器内显示占位图标（内联 SVG：显示器轮廓）+ “发起端已连接，等待画面…”。
+- 工具栏悬浮在舞台底部居中（距底部 20px，`padding-bottom: env(safe-area-inset-bottom)`），不与画面重叠时遮住关键区域可接受；移动端（`< 480px`，与 4 节断点表一致）改为底部固定条，宽度 100%，贴安全区，允许横向滚动。
 
 ### 3.2 配对遮罩
 
@@ -315,9 +315,10 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | `connected` | 已连接 | `success` | 显示在线人数、标注开关徽标；允许绘制（若 `allowAnnotation`） |
 | `reconnecting` | 重连中… | `warning` | 保留最后一帧并加暗色遮罩“连接已断开，正在重连…”；禁用画布与工具栏；退避重连 |
 | `disconnected` | 已断开 | `danger` | 手动关闭/被替换/不可恢复关闭；显示原因与“重新配对”按钮回到遮罩 |
+| `initial_unpaired` | 请输入发起端屏幕上显示的 6 位配对码 | 中性（`textMuted`，非 `danger`） | 初始未配对状态：停留遮罩，提示填写配对码 |
 | `auth_failed` | 未配对 | `danger` | 停留遮罩并显示错误说明 |
 
-- 状态胶囊：高度 28px、`radiusPill`、底色为状态色 12% 透明、1px 状态色 35% 描边、左侧 8px 圆点（`connecting`/`reconnecting` 时圆点呼吸动画，`prefers-reduced-motion` 下禁用）。
+- 状态胶囊：高度 28px、`radiusPill`、底色为状态色 12% 透明、1px 状态色 35% 描边、左侧 8px 圆点（`connecting`/`reconnecting` 时圆点呼吸动画，`prefers-reduced-motion` 下禁用）；`initial_unpaired` 使用中性色（`textMuted`）12% 底 + 35% 描边 + `textMuted` 圆点，与 `auth_failed` 的 `danger` 明确区分。
 - 标注权限徽标：允许时为 `accentSoft` 底 + `accent` 文字“可以标注”；禁止时为 `warning` 12% 底 + `warning` 文字“只读观看”。
 
 ### 3.4 工具栏
@@ -337,6 +338,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 ### 3.5 画布与指针反馈
 
+- 画布可聚焦性：`<canvas>` 使用 `tabindex="0"` 与 `role="application"`（或等价语义），使其可被 Tab 聚焦并接收 `Ctrl/Cmd+Z` 等键盘操作。
 - 画布指针样式：可绘制时 `cursor: crosshair`；橡皮擦可使用 `cell`；只读/禁用时 `default`。`touch-action: none`，防止触摸绘制时页面滚动/缩放。
 - 按下即进入本地乐观绘制并发送 `draw_start`；移动按最小归一化距离采样（约 `0.0015`）发送 `draw_move`；抬起/取消发送 `draw_end` 并结束本地手势；同一时刻只处理一个活动指针。
 - 绘制中的矩形/箭头为橡皮筋预览；橡皮擦轨迹实时透明擦除标注层（不影响画面 `<img>`）。
@@ -370,10 +372,11 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 | 项 | 规范 |
 | --- | --- |
-| 焦点顺序 | 浏览器：顶栏 → 画面舞台 → 工具栏（工具组 → 线宽组 → 撤销 → 清空）；发起端首页：屏幕选择 → 主操作按钮（开始/停止共享）→ “浏览器标注”开关 → 悬浮/置顶批注层卡片（开启/关闭 → 隐藏开关）→ 标注预览操作。DOM/Compose 语义顺序与视觉顺序一致，禁止 `tabindex > 0` |
+| 焦点顺序 | 浏览器：顶栏 → 画面舞台 → 工具栏（工具组 → 线宽组 → 撤销 → 清空）；发起端首页：屏幕选择 → “浏览器标注”开关 → 主操作按钮（开始/停止共享）→ 悬浮/置顶批注层卡片（开启/关闭 → 隐藏开关）→ 标注预览操作。**以视觉顺序为准**（同一区域内从上到下），DOM/Compose 语义顺序与视觉顺序一致，禁止 `tabindex > 0` |
 | 焦点可见 | 统一 `:focus-visible` 2px `accent` 外框 + 2px 偏移（Compose 使用自绘焦点环），不以底色变化替代；状态刷新（启动/停止/重连/错误提示）不得重置或抢走当前焦点 |
 | 焦点陷阱 | 模态层（配对遮罩、清空确认、共享中关窗确认）内 Tab/Shift+Tab 循环，焦点不落到背景页面；背景设置 `aria-hidden` / `inert`；弹层关闭后焦点回到触发元素 |
 | Escape | 清空确认 / 关窗确认：取消并关闭（焦点回到触发按钮）；悬浮层与 PC 置顶层处于绘制模式：退出绘制（等价“完成”，恢复穿透）；配对遮罩**不可**用 Escape 关闭（配对是进入观看的必经步骤，Escape 仅清空已输入位）；Escape **不**用于停止共享或退出应用，避免误操作 |
+| PC 端 AWT 工具栏 | PC 置顶层工具栏为 AWT 自绘 `JWindow`，本身不可聚焦、无焦点环；Esc 通过全局 `KeyEventDispatcher` 实现：**仅在置顶层已显示且处于绘制模式时拦截 Esc**（退出绘制），非绘制模式或置顶层隐藏时不拦截任何按键 |
 | 其他按键 | Enter/Space 激活按钮与开关；输入框聚焦时 3.4 的工具/线宽快捷键（`P/R/A/E`、`[`/`]`）不触发；`Ctrl/Cmd+Z` 仅在画布或工具栏聚焦、且输入框未聚焦时撤销 |
 | 反馈 | 焦点移动与快捷键结果通过 `role="status"` / `aria-live="polite"` 播报（与 4 节、5.1 文案规则一致），不新增视觉元素 |
 
@@ -385,16 +388,16 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | --- | --- | --- | --- | --- | --- |
 | `PrimaryButton` | 首页开始共享、配对提交 | `accent` 底、`onAccent` 字 | 悬停提亮；聚焦 3px `accentSoft` 光环 | 45% 不透明，不可点击 | 失败后在按钮下方显示错误文案，不在按钮内塞长文本 |
 | `SecondaryButton` | 停止共享、重新配对 | `surfaceRaised` 底 + 描边 | 底色提亮 + `borderStrong` | 45% 不透明 | 同上 |
-| `IconButton` | 工具栏、复制、清空 | 透明底 + `textMuted` 图标 | `surfaceRaised` 底 + `text` 图标 | 35% 不透明，`aria-disabled` | 保持布局不抖动 |
+| `IconButton` | 工具栏、复制、清空 | 透明底 + `textMuted` 图标 | `surfaceRaised` 底 + `text` 图标 | 38% 不透明，`aria-disabled` | 保持布局不抖动 |
 | `StatusPill` | 顶栏连接状态、首页服务状态 | 状态色 12% 底 + 状态色字 + 圆点 | 无交互（纯展示） | — | `danger` 文案给出可执行原因 |
-| `StatusCard` | 首页主卡片 | `surface`、`radiusLg`、1px `border`、内边距 20 | — | 空闲时字段灰显 | 错误条：`danger` 左侧 3px 竖线 + 文案 + 重试按钮 |
+| `StatusCard` | 首页主卡片 | `surface`、`radiusXl` 20px、1px `border`、内边距 20 | — | 空闲时字段灰显 | 错误条：`danger` 左侧 3px 竖线 + 文案 + 重试按钮 |
 | `CodeDisplay` | 首页配对码 | 等宽 `code`，`text` 色 | 旁置复制 `IconButton` | 未共享显示 `------`，`textMuted` | 不显示错误码样式 |
 | `PairingInput` | 浏览器遮罩 | 见 1.6 | 聚焦 2px `accent` + 光环 | 提交中只读、透明度 0.7 | 1px `danger` 描边 + 下方说明 |
 | `ToolButton` | 浏览器工具栏 | 透明底 + `textMuted` | 悬停 `surfaceRaised` + `text` | `opacity .38`，不可点击 | 不适用 |
 | `LineWidthOption` | 浏览器线宽组 | 内外双圆点示意粗细 | 同 ToolButton | 同 ToolButton | 不适用 |
 | `ModalOverlay` | 配对遮罩、清空确认 | `overlay` + 模糊，面板 `surface` | 焦点在面板内循环 | 提交中按钮禁用 | 面板内错误文案，不使用浏览器 `alert` |
-| `Toast` | 浏览器操作反馈 | 底部居中、`surfaceRaised`、1px 边框、`radiusPill` | 自动消失，可被新 Toast 替换 | — | 错误 Toast 左侧显示 `danger` 圆点，停留 3.2s |
-| `Stage` | 浏览器画面区 | 按帧比例居中；`radiusMd`、1px 边框 | — | 无画面：遮罩 + 占位图标 + “等待发起端画面…”；断线：额外显示“连接已断开，正在重连…” | 503 显示“发起端尚未输出画面”，不显示裸错误码；网络错误退避重试 |
+| `Toast` | 浏览器操作反馈、发起端复制反馈 | 底部居中、`surfaceRaised`、1px 边框、`radiusPill`；Compose 端同浏览器端规范（底部居中、2.4s、`surfaceRaised` + `radiusPill`） | 自动消失，可被新 Toast 替换 | — | 错误 Toast 左侧显示 `danger` 圆点，停留 3.2s |
+| `Stage` | 浏览器画面区 | 按帧比例居中；`radiusMd`、1px 边框 | — | 无画面：遮罩 + 占位图标 + “发起端已连接，等待画面…”；断线：额外显示“连接已断开，正在重连…” | 503 显示“发起端尚未输出画面”，不显示裸错误码；网络错误退避重试 |
 | `PermissionChip` | 浏览器顶栏 | 允许：`accentSoft` + `accent` 字；禁止：`warning` 底+字 | 无交互 | — | — |
 
 ### 5.1 状态文案基线
@@ -402,6 +405,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 场景 | 文案 |
 | --- | --- |
 | 首页空闲 | 服务状态：未共享；按钮：开始共享；说明：点击后系统会弹出录屏授权 |
+| 首页空闲 · 在线客户端 | 0 台（未连接时显示 0 台，不显示等待文案） |
 | 首页启动中 | 正在启动本地服务… |
 | 首页共享中 | 共享中 · 让同伴连接同一 Wi-Fi 并访问上方地址 |
 | 配对码格式错误 | 请输入 6 位数字配对码 |
@@ -415,6 +419,9 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 清空成功 | 画布已清空 |
 | 笔画数达到上限 | 标注数量已达上限，请撤销或清空部分标注后继续 |
 | 本地服务启动失败 | 本地服务启动失败，请检查端口占用或稍后重试 |
+| 地址已复制 | 地址已复制 |
+| 配对码已复制 | 配对码已复制 |
+| 复制失败 | 复制失败，请手动记录 |
 
 文案规则：面向用户说明“发生了什么 + 下一步怎么做”，不暴露内部异常类名、堆栈或协议字段名；网络错误最多给出简短原因。
 
@@ -425,7 +432,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 场景 | 规范 |
 | --- | --- |
 | 标注为空 | 画布保持可见，不显示假数据；“暂无标注，在画面上拖动即可标注”以 `caption` 12/18 `textMuted` 置于舞台底部（工具栏上方），首次落笔即消失；不遮挡画面中心 |
-| 无在线客户端 | 状态卡片显示“等待浏览器连接” + 地址/配对码保持可见可复制；不使用全屏空态页替换主卡片 |
+| 无在线客户端 | 发起端首页「在线客户端」显示“0 台”（未连接时显示 0 台，不显示等待文案，见 5.1）+ 地址/配对码保持可见可复制；不使用全屏空态页替换主卡片 |
 | 无画面（首帧未就绪） | 舞台遮罩 + 占位图标 + “发起端已连接，等待画面…”（与 5 表 `Stage`、5.1 保持一致）；保持舞台比例占位，避免布局跳动 |
 | 空列表/无搜索结果（如适用） | 保留容器骨架与说明文案，不显示“0 条”假数据占位，不出现只有图标没有文案的空态 |
 
@@ -434,5 +441,5 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 - 就地提示优先于全局弹窗：可恢复错误（网络闪断、配对失败、切换屏幕失败）在触发位置下方显示内联提示条；仅“清空确认 / 关窗确认”等需要用户决策的操作使用模态层。
 - 文案格式固定为“发生了什么 + 下一步怎么做”（见 5.1）；`danger` 表示阻断性错误，`warning` 表示可继续操作但需注意；不使用颜色作为唯一区分。
 - 可恢复错误提供「重试」或「关闭」；持续失败按既有退避策略处理（浏览器帧轮询退避到 `slowPollMs = 800ms`），不连续堆叠多条同类提示——新提示覆盖旧提示。
-- 禁止展示异常类名、堆栈、端口/协议字段名等内部信息；错误不得导致空白页面、按钮消失或布局尺寸变化。
+- 禁止展示异常类名、堆栈、协议字段名等内部信息（端口范围等用户可据此处理的信息除外）；错误不得导致空白页面、按钮消失或布局尺寸变化。
 - 加载与禁用：加载态使用骨架或内联指示器（按钮内小旋转指示 + 文案切换），不出现全屏 spinner；加载中已有内容保持可见；禁用态保留原尺寸并说明原因（`aria-disabled` / `title` / 下方 `caption`），按钮禁用不等于整块区域消失。

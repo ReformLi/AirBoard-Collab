@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,14 +28,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.airboard.AirBoardColors
 import com.hpu.airboard.DesktopGuidance
 import com.hpu.airboard.DesktopOs
+import com.hpu.airboard.LocalCompactHome
 import com.hpu.airboard.PrimaryButton
 import com.hpu.airboard.SecondaryButton
+import com.hpu.airboard.focusRing
 import com.hpu.airboard.overlay.DesktopFloatingOverlay
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.round
@@ -161,9 +167,10 @@ actual fun PlatformScreenSelector(isSharing: Boolean, enabled: Boolean) {
                     text = formatScreenOption(selectedIndex, selectedScreen),
                     modifier = Modifier.weight(1f),
                     color = if (interactive) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
+                    // body 角色：15 / 22 / 400（规范 1.2）
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Normal,
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -189,7 +196,9 @@ actual fun PlatformScreenSelector(isSharing: Boolean, enabled: Boolean) {
                                 } else {
                                     AirBoardColors.TextPrimary
                                 },
-                                fontSize = 14.sp,
+                                // body 角色：15 / 22（规范 1.2）
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
                             )
                         },
                         onClick = {
@@ -288,16 +297,21 @@ private fun HintCard(
         )
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = actionLabel,
+            // 触摸目标 48×48dp（规范 4 节），视觉仍为小号文字按钮
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                color = AirBoardColors.Accent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .focusRing(cornerRadius = 8.dp)
+                    .clickable(role = Role.Button, onClick = onAction),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = AirBoardColors.Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }
@@ -322,16 +336,21 @@ private fun NoticeRow(text: String, onDismiss: () -> Unit) {
             lineHeight = 19.sp,
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = "关闭",
+        // 触摸目标 48×48dp（规范 4 节），视觉仍为小号文字按钮
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            color = AirBoardColors.Accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-        )
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .focusRing(cornerRadius = 8.dp)
+                .clickable(role = Role.Button, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "关闭",
+                color = AirBoardColors.Accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 
@@ -369,16 +388,23 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
         DesktopOverlayEntryStatus.HIDDEN -> AirBoardColors.Warning
     }
 
+    val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
     Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(16.dp))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // 卡片阴影 0 8px 24px rgba(0,0,0,0.28)（规范 1.4）
+                .shadow(
+                    elevation = 12.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.28f),
+                )
                 .clip(cardShape)
                 .background(AirBoardColors.Surface)
                 .border(1.dp, AirBoardColors.Border, cardShape)
-                .padding(20.dp),
+                .padding(if (compact) 16.dp else 20.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -411,12 +437,34 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
             val message = overlayState.message
             if (message != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = message,
-                    color = AirBoardColors.Warning,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
+                // P8：错误提示行提供「关闭」入口（≥ 48×48dp 触摸目标，accent 文字），点击清除提示
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = message,
+                        modifier = Modifier.weight(1f),
+                        color = AirBoardColors.Warning,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .focusRing(cornerRadius = 8.dp)
+                            .clickable(role = Role.Button) { DesktopFloatingOverlay.clearMessage() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "关闭",
+                            color = AirBoardColors.Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
             }
 
             if (ui.hideToggleVisible) {
@@ -447,8 +495,16 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = AirBoardColors.OnAccent,
                             checkedTrackColor = AirBoardColors.Accent,
+                            checkedBorderColor = AirBoardColors.Accent,
                             uncheckedThumbColor = AirBoardColors.TextMuted,
                             uncheckedTrackColor = AirBoardColors.SurfaceRaised,
+                            uncheckedBorderColor = AirBoardColors.BorderStrong,
+                            disabledCheckedThumbColor = AirBoardColors.OnAccent.copy(alpha = 0.5f),
+                            disabledCheckedTrackColor = AirBoardColors.Accent.copy(alpha = 0.4f),
+                            disabledCheckedBorderColor = Color.Transparent,
+                            disabledUncheckedThumbColor = AirBoardColors.TextMuted.copy(alpha = 0.5f),
+                            disabledUncheckedTrackColor = AirBoardColors.SurfaceRaised,
+                            disabledUncheckedBorderColor = AirBoardColors.Border,
                         ),
                     )
                 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.awt.Dimension
 import java.awt.Frame
 
 /** 桌面端托盘“停止共享”后在窗口内展示的临时提示时长（与浏览器 Toast 节奏一致）。 */
@@ -180,6 +183,8 @@ fun main() = application {
     ) {
         DisposableEffect(window) {
             mainWindow = window
+            // 规范 4 节断点表：Desktop 窗口最小约 400×640dp（与 rememberWindowState 的 dp 口径一致）
+            window.minimumSize = Dimension(400, 640)
             onDispose {
                 if (mainWindow === window) mainWindow = null
             }
@@ -223,6 +228,8 @@ fun main() = application {
             AirBoardTheme {
                 AlertDialog(
                     onDismissRequest = { if (!closing) showCloseDialog = false },
+                    // 规范 2.4：关窗确认对话框 radiusLg 16px（Material3 默认 28dp）
+                    shape = RoundedCornerShape(16.dp),
                     containerColor = AirBoardColors.Surface,
                     titleContentColor = AirBoardColors.TextPrimary,
                     textContentColor = AirBoardColors.TextMuted,
@@ -286,14 +293,21 @@ private fun DialogAction(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Text(
-        text = text,
+    // 触摸目标 ≥ 48×48dp（规范 4 节），视觉仍为紧凑文字按钮
+    Box(
         modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .focusRing(cornerRadius = 8.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        color = if (enabled) color else color.copy(alpha = 0.45f),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = if (enabled) color else color.copy(alpha = 0.45f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
 }

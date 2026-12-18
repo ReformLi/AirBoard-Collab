@@ -146,7 +146,8 @@ class DesktopOverlayUiTest {
     fun toolbarSizeScalesWithScreenFactor() {
         assertEquals(DesktopOverlayToolbarSize(292, 108), desktopOverlayToolbarSize(292, 108, 1f))
         assertEquals(DesktopOverlayToolbarSize(438, 162), desktopOverlayToolbarSize(292, 108, 1.5f))
-        assertEquals(DesktopOverlayToolbarSize(584, 216), desktopOverlayToolbarSize(292, 108, 2f))
+        // 裁决 Q10：scale 上限 1.5，超过时按 1.5 放大
+        assertEquals(DesktopOverlayToolbarSize(438, 162), desktopOverlayToolbarSize(292, 108, 2f))
         // 非法缩放因子按 1.0 处理，且不小于基准尺寸
         assertEquals(DesktopOverlayToolbarSize(292, 108), desktopOverlayToolbarSize(292, 108, 0f))
         assertEquals(DesktopOverlayToolbarSize(292, 108), desktopOverlayToolbarSize(292, 108, -1f))
@@ -183,6 +184,11 @@ class DesktopOverlayUiTest {
         assertEquals(bounds.height - 108 - DESKTOP_OVERLAY_TOOLBAR_MARGIN_BOTTOM, location.y)
         assertEquals(12, DESKTOP_OVERLAY_TOOLBAR_MARGIN_RIGHT)
         assertEquals(72, DESKTOP_OVERLAY_TOOLBAR_MARGIN_BOTTOM)
+
+        // P6：边距随缩放因子同步放大（12 * 1.5 = 18、72 * 1.5 = 108）
+        val scaled = desktopOverlayToolbarLocation(bounds, 438, 162, 1.5f)
+        assertEquals(bounds.width - 438 - 18, scaled.x)
+        assertEquals(bounds.height - 162 - 108, scaled.y)
 
         val negative = Rectangle(-1920, -200, 1920, 1080)
         val negativeLocation = desktopOverlayToolbarLocation(negative, 292, 108)

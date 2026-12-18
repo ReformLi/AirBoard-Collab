@@ -20,12 +20,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.airboard.AirBoardColors
+import com.hpu.airboard.LocalCompactHome
 import com.hpu.airboard.PrimaryButton
 import com.hpu.airboard.SecondaryButton
 import com.hpu.airboard.overlay.AndroidFloatingOverlay
@@ -62,25 +64,33 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
         supported = overlayState.supported,
     )
 
+    // 规范 2.5：状态文字 不支持 / 未授权 / 未开启 用 textMuted；显示中 success；已隐藏 warning
     val statusColor = when (ui.status) {
         FloatingOverlayEntryStatus.UNSUPPORTED -> AirBoardColors.TextMuted
-        FloatingOverlayEntryStatus.NEED_PERMISSION -> AirBoardColors.Warning
+        FloatingOverlayEntryStatus.NEED_PERMISSION -> AirBoardColors.TextMuted
         FloatingOverlayEntryStatus.WAITING_FOR_SHARING -> AirBoardColors.TextMuted
         FloatingOverlayEntryStatus.READY_TO_SHOW -> AirBoardColors.TextMuted
         FloatingOverlayEntryStatus.ACTIVE -> AirBoardColors.Success
         FloatingOverlayEntryStatus.HIDDEN -> AirBoardColors.Warning
     }
 
+    val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
     Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(16.dp))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // 卡片阴影 0 8px 24px rgba(0,0,0,0.28)（规范 1.4）
+                .shadow(
+                    elevation = 12.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.28f),
+                )
                 .clip(cardShape)
                 .background(AirBoardColors.Surface)
                 .border(1.dp, AirBoardColors.Border, cardShape)
-                .padding(20.dp),
+                .padding(if (compact) 16.dp else 20.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

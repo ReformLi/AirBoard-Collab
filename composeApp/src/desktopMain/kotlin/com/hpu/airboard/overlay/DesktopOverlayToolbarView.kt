@@ -13,6 +13,7 @@ import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.event.MouseMotionAdapter
 import java.awt.geom.RoundRectangle2D
 import javax.swing.JPanel
 
@@ -62,6 +63,13 @@ internal class DesktopOverlayToolbarView(
         private val ACCENT_SOFT = Color(0xFF, 0x6B, 0x35, 0x24)
         private val ON_ACCENT = Color(0x1A, 0x0F, 0x0A)
 
+        /** 悬停底色（规范 1.5 Secondary 悬停色 #262B36）与按压底色（规范 1.1 borderStrong #3A4150）。 */
+        private val HOVER_BG = Color(0x26, 0x2B, 0x36)
+        private val PRESSED_BG = Color(0x3A, 0x41, 0x50)
+
+        /** 禁用态整按钮不透明度（规范 1.5 / Q14 统一 0.38）。 */
+        private const val DISABLED_ALPHA: Float = 0.38f
+
         private val ACTIONS = listOf(
             DesktopToolbarAction.TOGGLE_MODE,
             DesktopToolbarAction.TOOL_PEN,
@@ -81,6 +89,9 @@ internal class DesktopOverlayToolbarView(
     private var mode: FloatingOverlayMode = FloatingOverlayMode.VIEWING
     private var tool: Tool = Tool.PEN
     private var lineWidth: Int = 4
+    private var canUndo: Boolean = false
+    private var hoveredIndex: Int? = null
+    private var pressedIndex: Int? = null
 
     /** 屏幕缩放因子：绘制的图形按该因子放大，保持与基准布局一致的视觉比例。 */
     private val scale: Float = if (scaleFactor.isFinite() && scaleFactor > 0f) scaleFactor else 1f
@@ -91,18 +102,57 @@ internal class DesktopOverlayToolbarView(
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 val index = buttonIndexAt((e.x / scale).toInt(), (e.y / scale).toInt()) ?: return
-                onAction(ACTIONS[index])
+                // P4：按下只记录按下态（禁用按钮忽略），实际动作在 release 命中时触发
+                if (!isActionEnabled(index)) return
+                pressedIndex = index
+                repaint()
+            }
+
+            override fun mouseReleased(e: MouseEvent) {
+                val pressed = pressedIndex ?: return
+                pressedIndex = null
+                val releasedIndex = buttonIndexAt((e.x / scale).toInt(), (e.y / scale).toInt())
+                if (releasedIndex == pressed && isActionEnabled(pressed)) {
+                    onAction(ACTIONS[pressed])
+                }
+                repaint()
+            }
+
+            override fun mouseExited(e: MouseEvent) {
+                if (hoveredIndex != null) {
+                    hoveredIndex = null
+                    repaint()
+                }
+            }
+        })
+        addMouseMotionListener(object : MouseMotionAdapter() {
+            override fun mouseMoved(e: MouseEvent) {
+                val index = buttonIndexAt((e.x / scale).toInt(), (e.y / scale).toInt())
+                if (index != hoveredIndex) {
+                    hoveredIndex = index
+                    repaint()
+                }
             }
         })
     }
 
-    /** 刷新工具栏展示状态并重绘（模式 / 工具 / 线宽变化后调用）。 */
-    fun render(mode: FloatingOverlayMode, tool: Tool, lineWidth: Int) {
+    /** 刷新工具栏展示状态并重绘（模式 / 工具 / 线宽 / 撤销可用性变化后调用）。 */
+    fun render(
+        mode: FloatingOverlayMode,
+        tool: Tool,
+        lineWidth: Int,
+        canUndo: Boolean = false,
+    ) {
         this.mode = mode
         this.tool = tool
         this.lineWidth = lineWidth
+        this.canUndo = canUndo
         repaint()
     }
+
+    /** 撤销键在“自己无已完成笔画”时禁用（规范 2.6 / 2.7 / Q7）；其余键始终可用。 */
+    private fun isActionEnabled(index: Int): Boolean =
+        ACTIONS.getOrNull(index) != DesktopToolbarAction.UNDO || canUndo
 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
@@ -143,9 +193,14 @@ internal class DesktopOverlayToolbarView(
     ) {
         val drawingMode = mode == FloatingOverlayMode.DRAWING
         val filledAccent = modeButton && drawingMode
+        val disabled = !isActionEnabled(index)
+        val hovered = !disabled && hoveredIndex == index
+        val pressed = !disabled && pressedIndex == index
         val background = when {
             filledAccent -> ACCENT
             selected -> ACCENT_SOFT
+            pressed -> PRESSED_BG
+            hovered -> HOVER_BG
             else -> BUTTON_BG
         }
         val foreground = when {
@@ -156,6 +211,11 @@ internal class DesktopOverlayToolbarView(
         }
         val bold = selected || modeButton
 
+        // P1：撤销禁用态整按钮 opacity 0.38（背景与文字一起降低不透明度）
+        val previousComposite = g2.composite
+        if (disabled) {
+            g2.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, DISABLED_ALPHA)
+        }
         g2.color = background
         g2.fill(RoundRectangle2D.Float(rect.x.toFloat(), rect.y.toFloat(), rect.width.toFloat(), rect.height.toFloat(), 10f, 10f))
 
@@ -166,6 +226,7 @@ internal class DesktopOverlayToolbarView(
         val textX = rect.x + (rect.width - textWidth) / 2
         val textY = rect.y + (rect.height - metrics.height) / 2 + metrics.ascent
         g2.drawString(label, textX, textY)
+        g2.composite = previousComposite
     }
 
     private fun textOf(index: Int): String = when (index) {

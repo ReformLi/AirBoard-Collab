@@ -3,6 +3,7 @@ package com.hpu.airboard.overlay
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -49,8 +50,9 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER
         setPadding(dp(8), dp(8), dp(8), dp(8))
         background = roundedBackground(COLOR_PANEL, dp(1), COLOR_BORDER, dp(14))
-        // 空白区域也要消费触摸，避免点击面板缝隙穿透到下层画布/应用
+        // 空白区域也要消费触摸，避免点击面板缝隙穿透到下层画布/应用（空监听，不触发任何业务动作）
         isClickable = true
+        setOnClickListener { /* 消费面板空白区域触摸 */ }
 
         val row1 = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -75,6 +77,8 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
         }
         for (width in WIDTHS) {
             val button = createButton(width.toString()).apply {
+                // 无障碍描述使用完整语义“线宽 N”，不读裸数字（A6）
+                contentDescription = "线宽 $width"
                 setOnClickListener { listener?.onSelectLineWidth(width) }
             }
             widthButtons[width] = button
@@ -99,6 +103,8 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     /** 按当前绘制状态刷新按钮文案与高亮（主线程调用）。 */
     fun render(state: FloatingOverlayDrawState) {
         modeButton.text = if (state.isDrawing) "完成" else "编辑"
+        // A4：模式键无障碍描述随模式动态变化（绘制态“完成”，观看态“编辑”）
+        modeButton.contentDescription = if (state.isDrawing) "完成" else "编辑"
         applyButtonStyle(
             button = modeButton,
             background = if (state.isDrawing) COLOR_ACCENT else COLOR_BUTTON,
@@ -113,6 +119,7 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
                 textColor = if (selected) COLOR_ACCENT else COLOR_TEXT,
                 bold = selected,
             )
+            applySelectedSemantics(button, selected)
         }
         for ((width, button) in widthButtons) {
             val selected = state.lineWidth == width
@@ -122,9 +129,21 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
                 textColor = if (selected) COLOR_ACCENT else COLOR_TEXT,
                 bold = selected,
             )
+            applySelectedSemantics(button, selected)
         }
+        // A1：撤销在“自己无已完成笔画”时禁用（整按钮 opacity 0.38、不可点）
         applyButtonStyle(undoButton, COLOR_BUTTON, COLOR_TEXT, bold = false)
+        undoButton.alpha = if (state.canUndo) 1f else 0.38f
+        undoButton.isEnabled = state.canUndo
         applyButtonStyle(clearButton, COLOR_BUTTON, COLOR_TEXT, bold = false)
+    }
+
+    /** A5：工具 / 线宽键选中态语义（isSelected + API 30+ stateDescription）。 */
+    private fun applySelectedSemantics(button: TextView, selected: Boolean) {
+        button.isSelected = selected
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            button.stateDescription = if (selected) "已选中" else "未选中"
+        }
     }
 
     private fun createButton(label: String): TextView = TextView(context).apply {

@@ -80,7 +80,7 @@
       align-items: center;
       gap: 12px;
       padding: 0 20px;
-      background: rgba(23, 26, 33, 0.94);
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
       z-index: 10;
     }
@@ -165,8 +165,8 @@
     }
     .status-neutral {
       color: var(--muted);
-      background: rgba(154, 163, 178, 0.10);
-      border-color: rgba(154, 163, 178, 0.28);
+      background: rgba(154, 163, 178, 0.12);
+      border-color: rgba(154, 163, 178, 0.35);
     }
     .status-info {
       color: var(--info);
@@ -222,7 +222,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       background: #08090C;
-      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      box-shadow: var(--shadow-card);
     }
 
     .frame-img {
@@ -256,6 +256,8 @@
     }
     .board.drawable { cursor: crosshair; }
     .board.drawable[data-tool="eraser"] { cursor: cell; }
+    /* 画板可键盘聚焦（Q16）；聚焦环内描避免被舞台 overflow 裁切 */
+    .board:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     .stage-notice {
       position: absolute;
@@ -269,9 +271,9 @@
       padding: 20px;
       text-align: center;
       color: var(--text);
-      font-size: 14px;
-      line-height: 21px;
-      background: rgba(8, 10, 14, 0.62);
+      font-size: 15px;
+      line-height: 22px;
+      background: var(--overlay);
       backdrop-filter: blur(2px);
       -webkit-backdrop-filter: blur(2px);
       pointer-events: none;
@@ -289,6 +291,34 @@
     .spinner.spinner-urgent { border-top-color: var(--warning); }
     .spinner[hidden] { display: none; }
 
+    .stage-notice-icon {
+      flex: none;
+      color: var(--muted);
+    }
+
+    /* 标注为空空态（规范 5.2）：置于舞台底部，首次落笔即消失 */
+    .stage-empty {
+      position: absolute;
+      left: 50%;
+      bottom: 12px;
+      transform: translateX(-50%);
+      z-index: 4;
+      max-width: calc(100% - 24px);
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 18px;
+      text-align: center;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    .btn-spinner {
+      width: 16px;
+      height: 16px;
+      border-color: rgba(26, 15, 10, 0.30);
+      border-top-color: currentColor;
+    }
+
     @keyframes spin { to { transform: rotate(360deg); } }
 
     /* =====================================================================
@@ -302,25 +332,54 @@
       z-index: 5;
       display: flex;
       align-items: center;
-      gap: 2px;
+      gap: 4px;
       max-width: calc(100% - 24px);
       padding: 6px;
-      overflow-x: auto;
-      overscroll-behavior: contain;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
+      overflow: hidden;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       box-shadow: var(--shadow-float);
     }
-    .toolbar::-webkit-scrollbar { display: none; }
+    .toolbar-track {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .toolbar-track::-webkit-scrollbar { display: none; }
+
+    /* 移动端左右渐变遮罩提示可横向滚动（规范 3.4） */
+    .toolbar::before,
+    .toolbar::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 16px;
+      z-index: 2;
+      pointer-events: none;
+      display: none;
+    }
+    .toolbar::before {
+      left: 0;
+      background: linear-gradient(to right, var(--surface), rgba(23, 26, 33, 0));
+    }
+    .toolbar::after {
+      right: 0;
+      background: linear-gradient(to left, var(--surface), rgba(23, 26, 33, 0));
+    }
 
     .tool-group {
       flex: none;
       display: flex;
       align-items: center;
-      gap: 2px;
+      gap: 4px;
     }
 
     .tool-sep {
@@ -332,6 +391,7 @@
     }
 
     .tool-btn {
+      position: relative;
       flex: none;
       width: 44px;
       height: 44px;
@@ -339,22 +399,34 @@
       align-items: center;
       justify-content: center;
       padding: 0;
-      border: 1px solid transparent;
+      border: 0;
       border-radius: var(--radius-md);
       background: transparent;
       color: var(--muted);
       cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      transition: color 0.15s ease, transform 0.08s ease;
     }
-    .tool-btn:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+    /* 触摸区 44×44，视觉按钮 40×40（规范 3.4 / 4 节） */
+    .tool-btn::before {
+      content: "";
+      position: absolute;
+      inset: 2px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      background: transparent;
+      pointer-events: none;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .tool-btn:hover:not(:disabled) { color: var(--text); }
+    .tool-btn:hover:not(:disabled)::before { background: var(--surface-raised); }
     .tool-btn:active:not(:disabled) { transform: scale(0.96); }
-    .tool-btn.active {
+    .tool-btn.active { color: var(--accent); }
+    .tool-btn.active::before {
       background: var(--accent-soft);
-      color: var(--accent);
-      border-color: rgba(255, 107, 53, 0.55);
+      border-color: var(--accent);
     }
-    .tool-btn:disabled { opacity: 0.38; cursor: default; }
-    .tool-btn svg { display: block; pointer-events: none; }
+    .tool-btn:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
+    .tool-btn svg { position: relative; z-index: 1; display: block; pointer-events: none; }
 
     .width-btn {
       flex: none;
@@ -378,9 +450,20 @@
     .width-btn.active {
       background: var(--accent-soft);
       color: var(--accent);
-      border-color: rgba(255, 107, 53, 0.55);
+      border-color: var(--accent);
     }
-    .width-btn:disabled { opacity: 0.38; cursor: default; }
+    .width-btn:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
+    /* 双圆点示意 2/4/8px 粗细：外圈固定 14px 轮廓，内点按线宽实际像素变化 */
+    .width-btn .dot-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border: 1px solid currentColor;
+      border-radius: 50%;
+      opacity: 0.85;
+    }
     .width-btn .dot {
       display: block;
       width: var(--dot-size, 8px);
@@ -389,7 +472,7 @@
       background: currentColor;
     }
     .width-btn .w-label {
-      font-size: 11px;
+      font-size: 12px;
       line-height: 1;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
@@ -411,12 +494,19 @@
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       animation: fade-in 0.18s ease-out;
+      transition: opacity 0.16s ease;
+    }
+    /* 认证成功后遮罩淡出（规范 3.2：150–200ms） */
+    .overlay.is-closing {
+      animation: none;
+      opacity: 0;
+      pointer-events: none;
     }
 
     .pair-panel {
-      width: min(100%, 420px);
+      width: min(92vw, 420px);
       margin: auto;
-      padding: 28px 26px 24px;
+      padding: 28px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
@@ -435,16 +525,16 @@
     }
 
     .pair-title {
-      margin: 18px 0 8px;
-      font-size: 24px;
-      line-height: 30px;
-      font-weight: 700;
+      margin: 16px 0 8px;
+      font-size: 20px;
+      line-height: 26px;
+      font-weight: 600;
     }
 
     .pair-desc {
-      margin: 0 0 22px;
+      margin: 0 0 20px;
       color: var(--muted);
-      font-size: 14px;
+      font-size: 15px;
       line-height: 22px;
     }
 
@@ -460,7 +550,7 @@
     .code-input {
       display: block;
       width: 100%;
-      height: 58px;
+      height: 56px;
       padding: 0 8px 0 18px; /* 让等宽字符 + 字距在视觉上居中 */
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -482,34 +572,36 @@
     .code-input:focus {
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-soft);
+      /* 规范 1.6：聚焦为 2px accent 边框 + 3px accentSoft 光环（不改变布局高度） */
+      box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
     }
     .code-input[aria-invalid="true"] { border-color: var(--danger); }
-    .code-input:disabled { opacity: 0.65; }
+    .code-input:disabled { opacity: 0.7; }
 
     .field-error {
-      margin: 10px 0 0;
+      margin: 8px 0 0;
       color: var(--danger);
       font-size: 12px;
-      line-height: 18px;
+      line-height: 16px;
     }
 
     .btn-primary,
     .btn-secondary,
     .btn-danger {
       min-height: 48px;
-      padding: 0 18px;
+      padding: 0 16px;
       border: 1px solid transparent;
       border-radius: var(--radius-md);
-      font-size: 15px;
+      font-size: 16px;
+      line-height: 22px;
       font-weight: 600;
       cursor: pointer;
       transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease, opacity 0.15s ease;
     }
-    .btn-primary { background: var(--accent); color: var(--on-accent); }
+    .btn-primary { padding: 0 20px; background: var(--accent); color: var(--on-accent); }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
     .btn-primary:active:not(:disabled) { background: var(--accent-pressed); transform: scale(0.985); }
-    .btn-primary:disabled { background: #4A3A33; color: rgba(26, 15, 10, 0.55); cursor: default; }
+    .btn-primary:disabled { background: #4A3A33; color: rgba(26, 15, 10, 0.45); cursor: default; }
 
     .btn-secondary {
       background: var(--surface-raised);
@@ -517,17 +609,23 @@
       border-color: var(--border);
     }
     .btn-secondary:hover:not(:disabled) { background: #262B36; border-color: var(--border-strong); }
+    .btn-secondary:disabled { opacity: 0.45; cursor: default; }
 
     .btn-danger {
-      background: rgba(242, 85, 90, 0.16);
+      background: rgba(242, 85, 90, 0.14);
       color: var(--danger);
       border-color: rgba(242, 85, 90, 0.40);
     }
     .btn-danger:hover:not(:disabled) { background: rgba(242, 85, 90, 0.24); }
+    .btn-danger:disabled { opacity: 0.45; cursor: default; }
 
     .pair-submit {
       width: 100%;
       margin-top: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
     }
 
     .pair-foot {
@@ -545,33 +643,33 @@
 
     .overlay-confirm {
       z-index: 60;
-      background: rgba(8, 10, 14, 0.72);
+      background: var(--overlay);
     }
     .confirm-panel {
       width: min(100%, 380px);
       margin: auto;
-      padding: 22px;
+      padding: 24px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       box-shadow: var(--shadow-float);
     }
     .confirm-panel h2 {
-      margin: 0 0 8px;
-      font-size: 18px;
-      line-height: 24px;
-      font-weight: 700;
+      margin: 0 0 18px;
+      font-size: 20px;
+      line-height: 26px;
+      font-weight: 600;
     }
     .confirm-panel p {
       margin: 0 0 18px;
       color: var(--muted);
-      font-size: 14px;
-      line-height: 21px;
+      font-size: 15px;
+      line-height: 22px;
     }
     .confirm-actions {
       display: flex;
       justify-content: flex-end;
-      gap: 10px;
+      gap: 8px;
     }
     .confirm-actions button { min-width: 96px; }
 
@@ -583,9 +681,13 @@
       max-width: min(92vw, 460px);
       padding: 10px 16px;
       border: 1px solid var(--border-strong);
-      border-radius: 14px;
+      border-radius: var(--radius-pill);
       background: var(--surface-raised);
       color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       font-size: 13px;
       line-height: 18px;
       text-align: center;
@@ -596,6 +698,13 @@
       transition: opacity 0.18s ease, transform 0.18s ease;
     }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast-dot {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--danger);
+    }
 
     @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
     @keyframes rise-in {
@@ -606,13 +715,24 @@
     /* =====================================================================
        响应式
        ===================================================================== */
-    @media (max-width: 860px) {
-      .hide-md { display: none !important; }
+    @media (min-width: 900px) {
+      .stage-area { padding: 24px 24px 96px; }
     }
 
+    /* 规范 3.1：画面尺寸 ≥1100px 才显示 */
+    @media (max-width: 1099px) {
+      .hide-xl { display: none !important; }
+    }
+
+    /* 规范 3.1：在线人数 ≥640px 显示 */
     @media (max-width: 639px) {
       .hide-sm { display: none !important; }
-      .topbar { height: 52px; padding: 0 14px; gap: 8px; }
+    }
+
+    /* 规范 4 节断点：<480px 小屏（Q11 与工具栏断点统一） */
+    @media (max-width: 479px) {
+      .hide-xs { display: none !important; }
+      .topbar { height: 56px; padding: 0 16px; gap: 8px; }
       .brand-sub { display: none; }
       .topbar-right { gap: 6px; }
       .stage-area {
@@ -624,19 +744,21 @@
         bottom: 0;
         transform: none;
         max-width: 100%;
-        justify-content: flex-start;
         padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
         border-left: 0;
         border-right: 0;
         border-bottom: 0;
         border-radius: var(--radius-lg) var(--radius-lg) 0 0;
       }
-      .pair-panel { padding: 24px 20px 20px; }
+      .toolbar-track { justify-content: flex-start; }
+      .toolbar::before,
+      .toolbar::after { display: block; }
+      .pair-panel { padding: 20px; }
       .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
     }
 
     @media (max-height: 480px) {
-      .topbar { height: 46px; }
+      .topbar { height: 48px; }
       .stage-area { padding-top: 8px; padding-bottom: 76px; }
       .pair-panel { padding-top: 18px; padding-bottom: 16px; }
       .pair-title { margin-top: 10px; }
@@ -655,11 +777,11 @@
   </style>
 </head>
 <body>
-  <div class="app" id="app">
+  <div class="app" id="app" aria-hidden="true" inert>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="4" y="5" width="16" height="11" rx="2"></rect>
             <path d="M9 19h6"></path>
             <path d="M9 11.2l2.1-2.1 3.8 3.8"></path>
@@ -669,46 +791,52 @@
         <span class="brand-sub">同屏批注</span>
       </div>
       <div class="topbar-right">
-        <span id="clientCount" class="meta hide-sm" hidden>在线 0</span>
-        <span id="frameInfo" class="meta hide-md" hidden></span>
-        <span id="permissionChip" class="chip chip-accent" hidden>可以标注</span>
         <div id="statusPill" class="status status-neutral" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
-          <span id="statusText">未配对</span>
+          <span id="statusText">请输入发起端屏幕上显示的 6 位配对码</span>
         </div>
+        <span id="clientCount" class="meta hide-sm" hidden>在线 0</span>
+        <span id="permissionChip" class="chip chip-accent hide-xs" hidden>可以标注</span>
+        <span id="frameInfo" class="meta hide-xl" hidden></span>
       </div>
     </header>
 
     <main class="stage-area" id="stageArea">
       <div class="stage" id="stage" aria-label="共享画面与批注画布">
         <img id="frameImage" class="frame-img" alt="发起端共享画面" draggable="false">
-        <canvas id="board" class="board" aria-label="批注画板" data-tool="pen"></canvas>
+        <canvas id="board" class="board" tabindex="0" role="application" aria-label="批注画板" data-tool="pen"></canvas>
+        <div id="strokeEmpty" class="stage-empty" hidden>暂无标注，在画面上拖动即可标注</div>
         <div id="stageNotice" class="stage-notice" aria-live="polite" hidden>
-          <div id="stageSpinner" class="spinner" aria-hidden="true"></div>
-          <span id="stageNoticeText">等待发起端画面…</span>
+          <svg class="stage-notice-icon" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+            <path d="M8 20h8"></path>
+            <path d="M12 16v4"></path>
+          </svg>
+          <span id="stageNoticeText">发起端已连接，等待画面…</span>
         </div>
       </div>
 
       <div class="toolbar" id="toolbar" role="toolbar" aria-label="批注工具">
+        <div class="toolbar-track" id="toolbarTrack">
         <div class="tool-group" role="group" aria-label="绘制工具">
-          <button class="tool-btn" type="button" data-tool="pen" aria-label="画笔" title="画笔（P）" aria-pressed="true" disabled>
+          <button class="tool-btn" type="button" data-tool="pen" aria-label="画笔" title="画笔（P）" aria-pressed="true" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 20l4.4-1 10.1-10.1a2.1 2.1 0 0 0-3-3L5.4 16 4 20z"></path>
               <path d="M13.5 7.9l2.8 2.8"></path>
             </svg>
           </button>
-          <button class="tool-btn" type="button" data-tool="rect" aria-label="矩形" title="矩形（R）" aria-pressed="false" disabled>
+          <button class="tool-btn" type="button" data-tool="rect" aria-label="矩形" title="矩形（R）" aria-pressed="false" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="4.5" y="6.5" width="15" height="11" rx="1.5"></rect>
             </svg>
           </button>
-          <button class="tool-btn" type="button" data-tool="arrow" aria-label="箭头" title="箭头（A）" aria-pressed="false" disabled>
+          <button class="tool-btn" type="button" data-tool="arrow" aria-label="箭头" title="箭头（A）" aria-pressed="false" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M5 19L19 5"></path>
               <path d="M11 5h8v8"></path>
             </svg>
           </button>
-          <button class="tool-btn" type="button" data-tool="eraser" aria-label="橡皮擦" title="橡皮擦（E）" aria-pressed="false" disabled>
+          <button class="tool-btn" type="button" data-tool="eraser" aria-label="橡皮擦" title="橡皮擦（E）" aria-pressed="false" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M8 19h11"></path>
               <path d="M5.2 14.7l7.5-7.5a2 2 0 0 1 2.8 0l1.8 1.8a2 2 0 0 1 0 2.8L12.4 19H8l-2.8-2.8a1.1 1.1 0 0 1 0-1.5z"></path>
@@ -720,13 +848,13 @@
         <span class="tool-sep" aria-hidden="true"></span>
 
         <div class="tool-group" role="group" aria-label="画布操作">
-          <button class="tool-btn" type="button" id="undoBtn" aria-label="撤销" title="撤销（Ctrl/⌘ + Z）" disabled>
+          <button class="tool-btn" type="button" id="undoBtn" aria-label="撤销" title="撤销（Ctrl/⌘ + Z）" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 14L4 9l5-5"></path>
               <path d="M4 9h10a6 6 0 0 1 6 6v1"></path>
             </svg>
           </button>
-          <button class="tool-btn" type="button" id="clearBtn" aria-label="清空全部标注" title="清空全部标注" disabled>
+          <button class="tool-btn" type="button" id="clearBtn" aria-label="清空全部标注" title="清空全部标注" disabled aria-disabled="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 7h16"></path>
               <path d="M9 7V4.5h6V7"></path>
@@ -738,19 +866,20 @@
 
         <span class="tool-sep" aria-hidden="true"></span>
 
-        <div class="tool-group" role="radiogroup" aria-label="线宽">
-          <button class="width-btn" type="button" role="radio" data-width="2" aria-checked="false" aria-label="细线，线宽 2" title="细线 2" disabled>
-            <span class="dot" style="--dot-size:4px"></span>
+        <div class="tool-group" role="group" aria-label="线宽">
+          <button class="width-btn" type="button" data-width="2" aria-pressed="false" aria-label="细线，线宽 2" title="细线 2" disabled aria-disabled="true">
+            <span class="dot-wrap"><span class="dot" style="--dot-size:2px"></span></span>
             <span class="w-label">2</span>
           </button>
-          <button class="width-btn active" type="button" role="radio" data-width="4" aria-checked="true" aria-label="中线，线宽 4" title="中线 4" disabled>
-            <span class="dot" style="--dot-size:8px"></span>
+          <button class="width-btn active" type="button" data-width="4" aria-pressed="true" aria-label="中线，线宽 4" title="中线 4" disabled aria-disabled="true">
+            <span class="dot-wrap"><span class="dot" style="--dot-size:4px"></span></span>
             <span class="w-label">4</span>
           </button>
-          <button class="width-btn" type="button" role="radio" data-width="8" aria-checked="false" aria-label="粗线，线宽 8" title="粗线 8" disabled>
-            <span class="dot" style="--dot-size:12px"></span>
+          <button class="width-btn" type="button" data-width="8" aria-pressed="false" aria-label="粗线，线宽 8" title="粗线 8" disabled aria-disabled="true">
+            <span class="dot-wrap"><span class="dot" style="--dot-size:8px"></span></span>
             <span class="w-label">8</span>
           </button>
+        </div>
         </div>
       </div>
     </main>
@@ -761,7 +890,7 @@
     <div class="pair-panel" id="pairPanel">
       <div class="pair-brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="4" y="5" width="16" height="11" rx="2"></rect>
             <path d="M9 19h6"></path>
             <path d="M9 11.2l2.1-2.1 3.8 3.8"></path>
@@ -789,7 +918,10 @@
           aria-invalid="false"
         >
         <p id="pairError" class="field-error" role="alert" hidden></p>
-        <button id="pairSubmit" class="btn-primary pair-submit" type="submit" disabled>进入协作</button>
+        <button id="pairSubmit" class="btn-primary pair-submit" type="submit" disabled>
+          <span id="pairSubmitSpinner" class="spinner btn-spinner" aria-hidden="true" hidden></span>
+          <span id="pairSubmitLabel">进入协作</span>
+        </button>
       </form>
 
       <p class="pair-foot">
@@ -803,10 +935,9 @@
   </div>
 
   <!-- 清空确认 -->
-  <div id="confirmOverlay" class="overlay overlay-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmDesc" hidden>
+  <div id="confirmOverlay" class="overlay overlay-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
     <div class="confirm-panel">
-      <h2 id="confirmTitle">清空所有标注？</h2>
-      <p id="confirmDesc">此操作不可撤销，所有协作者画布上的标注都会被清除；屏幕画面不受影响。</p>
+      <h2 id="confirmTitle">清空所有标注？此操作不可撤销</h2>
       <div class="confirm-actions">
         <button id="confirmCancel" class="btn-secondary" type="button">取消</button>
         <button id="confirmClear" class="btn-danger" type="button">清空</button>
@@ -866,7 +997,10 @@
       const FATAL_ERROR_CODES = AUTH_WAIT_ERROR_CODES;
 
       const STATUS_META = {
-        unpaired: { text: '未配对', cls: 'status-neutral' },
+        // Q13：初始未配对为独立中性态（非 danger），提示填写配对码
+        initial_unpaired: { text: '请输入发起端屏幕上显示的 6 位配对码', cls: 'status-neutral' },
+        // 认证失败：胶囊显示“未配对”（danger），遮罩内展示错误说明
+        auth_failed: { text: '未配对', cls: 'status-danger' },
         connecting: { text: '连接中…', cls: 'status-info' },
         connected: { text: '已连接', cls: 'status-success' },
         reconnecting: { text: '重连中…', cls: 'status-warning' },
@@ -876,17 +1010,17 @@
       const NONFATAL_ERROR_TEXT = {
         ANNOTATION_DISABLED: '发起端已暂停浏览器标注',
         STROKE_LIMIT_REACHED: '标注数量已达上限，请撤销或清空部分标注后继续',
-        STROKE_ID_CONFLICT: '笔画 ID 冲突，请重试',
+        STROKE_ID_CONFLICT: '标注同步冲突，请重试',
         STROKE_NOT_OWNED: '无法修改其他协作者的笔画',
         INVALID_MESSAGE: '请求格式有误，已忽略',
-        RATE_LIMITED: '操作过于频繁，请稍后再试',
+        RATE_LIMITED: '尝试次数过多，请稍后再试',
         INTERNAL_ERROR: '发起端发生内部错误，请稍后重试',
       };
 
       // ===================================================================
       // 运行状态
       // ===================================================================
-      let uiStatus = 'unpaired';
+      let uiStatus = 'initial_unpaired';
       let socket = null;
       let socketEpoch = 0;
       let reconnectTimer = null;
@@ -926,6 +1060,7 @@
       let rafId = 0;
       let boardCtx = null;
       let toastTimer = null;
+      let pairingHideTimer = null;
       let toolButtons = [];
       let widthButtons = [];
       let el = {};
@@ -1006,13 +1141,14 @@
       // ===================================================================
       function cacheDom() {
         el = {
+          app: document.getElementById('app'),
           stageArea: document.getElementById('stageArea'),
           stage: document.getElementById('stage'),
           frameImage: document.getElementById('frameImage'),
           board: document.getElementById('board'),
           stageNotice: document.getElementById('stageNotice'),
-          stageSpinner: document.getElementById('stageSpinner'),
           stageNoticeText: document.getElementById('stageNoticeText'),
+          strokeEmpty: document.getElementById('strokeEmpty'),
           toolbar: document.getElementById('toolbar'),
           undoBtn: document.getElementById('undoBtn'),
           clearBtn: document.getElementById('clearBtn'),
@@ -1027,6 +1163,8 @@
           codeInput: document.getElementById('codeInput'),
           pairError: document.getElementById('pairError'),
           pairSubmit: document.getElementById('pairSubmit'),
+          pairSubmitSpinner: document.getElementById('pairSubmitSpinner'),
+          pairSubmitLabel: document.getElementById('pairSubmitLabel'),
           confirmOverlay: document.getElementById('confirmOverlay'),
           confirmCancel: document.getElementById('confirmCancel'),
           confirmClear: document.getElementById('confirmClear'),
@@ -1053,7 +1191,7 @@
         bindEvents();
 
         // 初始渲染
-        setUiStatus('unpaired');
+        setUiStatus('initial_unpaired');
         updateTopbarMeta();
         updateControls();
         updateStageNotice();
@@ -1130,7 +1268,7 @@
       // ===================================================================
       function setUiStatus(status) {
         uiStatus = status;
-        const meta = STATUS_META[status] || STATUS_META.unpaired;
+        const meta = STATUS_META[status] || STATUS_META.initial_unpaired;
         el.statusPill.className = 'status ' + meta.cls;
         el.statusText.textContent = meta.text;
         updateControls();
@@ -1143,7 +1281,7 @@
         el.permissionChip.hidden = !connected;
         if (connected) {
           el.permissionChip.textContent = allowAnnotation ? '可以标注' : '只读观看';
-          el.permissionChip.className = 'chip ' + (allowAnnotation ? 'chip-accent' : 'chip-warning');
+          el.permissionChip.className = 'chip hide-xs ' + (allowAnnotation ? 'chip-accent' : 'chip-warning');
         }
 
         el.clientCount.hidden = !connected;
@@ -1163,18 +1301,26 @@
           btn.classList.toggle('active', active);
           btn.setAttribute('aria-pressed', String(active));
           btn.disabled = !drawable;
+          btn.setAttribute('aria-disabled', String(!drawable));
         });
 
         widthButtons.forEach((btn) => {
           const active = Number(btn.dataset.width) === lineWidth;
           btn.classList.toggle('active', active);
-          btn.setAttribute('aria-checked', String(active));
+          btn.setAttribute('aria-pressed', String(active));
           btn.disabled = !drawable;
+          btn.setAttribute('aria-disabled', String(!drawable));
         });
 
-        el.undoBtn.disabled = !drawable || undoPending || !hasOwnCompletedStroke();
-        el.clearBtn.disabled = !drawable || clearPending;
+        const undoDisabled = !drawable || undoPending || !hasOwnCompletedStroke();
+        el.undoBtn.disabled = undoDisabled;
+        el.undoBtn.setAttribute('aria-disabled', String(undoDisabled));
+        const clearDisabled = !drawable || clearPending;
+        el.clearBtn.disabled = clearDisabled;
+        el.clearBtn.setAttribute('aria-disabled', String(clearDisabled));
         el.board.classList.toggle('drawable', drawable);
+        // W8：标注为空空态（已连接且画面就绪、且无任何笔画时显示）
+        el.strokeEmpty.hidden = !(uiStatus === 'connected' && frameReady && strokes.length === 0);
 
         updateTopbarMeta();
       }
@@ -1187,7 +1333,7 @@
           text = '连接已断开，正在重连…';
           urgent = true;
         } else if (uiStatus === 'connected' && !frameReady) {
-          text = frameNotice || '等待发起端画面…';
+          text = frameNotice || '发起端已连接，等待画面…';
         }
 
         if (text === null) {
@@ -1196,19 +1342,32 @@
         }
         el.stageNotice.hidden = false;
         el.stageNoticeText.textContent = text;
-        el.stageSpinner.hidden = false;
-        el.stageSpinner.classList.toggle('spinner-urgent', urgent);
       }
 
-      function showToast(message, durationMs) {
+      const TOAST_DURATION_MS = 2400;
+      const TOAST_ERROR_DURATION_MS = 3200;
+
+      function showToast(message, options) {
         if (!message) return;
-        el.toast.textContent = message;
+        const isError = !!(options && options.error);
+        const durationMs = (options && options.durationMs) || (isError ? TOAST_ERROR_DURATION_MS : TOAST_DURATION_MS);
+        el.toast.textContent = '';
+        if (isError) {
+          const dot = document.createElement('span');
+          dot.className = 'toast-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          el.toast.appendChild(dot);
+        }
+        const label = document.createElement('span');
+        label.textContent = message;
+        el.toast.appendChild(label);
+        el.toast.classList.toggle('toast-error', isError);
         el.toast.classList.add('show');
         if (toastTimer !== null) clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
           el.toast.classList.remove('show');
           toastTimer = null;
-        }, durationMs || 2400);
+        }, durationMs);
       }
 
       // ===================================================================
@@ -1219,7 +1378,8 @@
         const ready = /^\d{6}$/.test(el.codeInput.value);
         el.codeInput.disabled = pairingBusy;
         el.pairSubmit.disabled = pairingBusy || !ready;
-        el.pairSubmit.textContent = pairingBusy ? '正在验证…' : overlaySubmitLabel;
+        el.pairSubmitLabel.textContent = pairingBusy ? '正在验证…' : overlaySubmitLabel;
+        el.pairSubmitSpinner.hidden = !pairingBusy;
         el.pairForm.setAttribute('aria-busy', pairingBusy ? 'true' : 'false');
       }
 
@@ -1235,11 +1395,27 @@
         el.codeInput.setAttribute('aria-invalid', 'false');
       }
 
+      function setAppInert(inert) {
+        if (!el.app) return;
+        if (inert) {
+          el.app.setAttribute('aria-hidden', 'true');
+          el.app.inert = true;
+        } else {
+          el.app.removeAttribute('aria-hidden');
+          el.app.inert = false;
+        }
+      }
+
       function showPairingOverlay(message) {
         cancelActiveGesture();
         closeConfirm(false);
+        if (pairingHideTimer !== null) {
+          clearTimeout(pairingHideTimer);
+          pairingHideTimer = null;
+        }
+        el.pairingOverlay.classList.remove('is-closing');
         el.pairingOverlay.hidden = false;
-        document.body.classList.add('modal-open');
+        setAppInert(true);
         showPairError(message || '');
         syncPairForm();
         if (window.matchMedia('(pointer: fine)').matches) {
@@ -1254,12 +1430,26 @@
       }
 
       function hidePairingOverlay() {
-        el.pairingOverlay.hidden = true;
-        document.body.classList.remove('modal-open');
         pairingBusy = false;
         hidePairError();
         el.codeInput.disabled = false;
         try { el.codeInput.blur(); } catch (err) { /* ignore */ }
+        setAppInert(false);
+        if (pairingHideTimer !== null) {
+          clearTimeout(pairingHideTimer);
+          pairingHideTimer = null;
+        }
+        if (el.pairingOverlay.hidden) {
+          el.pairingOverlay.classList.remove('is-closing');
+          return;
+        }
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.pairingOverlay.classList.add('is-closing');
+        pairingHideTimer = setTimeout(() => {
+          pairingHideTimer = null;
+          el.pairingOverlay.hidden = true;
+          el.pairingOverlay.classList.remove('is-closing');
+        }, reduceMotion ? 0 : 160);
       }
 
       function onPairSubmit(event) {
@@ -1288,7 +1478,7 @@
         sessionCode = code;
 
         el.pairingOverlay.hidden = false;
-        document.body.classList.add('modal-open');
+        setAppInert(true);
         setUiStatus('connecting');
         openSocket('initial', code);
       }
@@ -1378,7 +1568,7 @@
 
           helloTimeoutHandle = setTimeout(() => {
             if (epoch !== socketEpoch || socket !== sock || gotSnapshot) return;
-            showToast('连接超时，正在重试…');
+            showToast('连接超时，正在重试…', { error: true });
             try { sock.close(); } catch (err) { /* ignore */ }
           }, CONFIG.helloTimeoutMs);
         };
@@ -1517,7 +1707,7 @@
         undoPending = false;
         clearPending = false;
         resetSessionUi();
-        setUiStatus('disconnected');
+        setUiStatus('auth_failed');
         pairingBusy = false;
         overlaySubmitLabel = '重新配对';
         showPairingOverlay(message);
@@ -1605,11 +1795,11 @@
         if (AUTH_WAIT_ERROR_CODES.has(msg.code)) {
           // 认证类致命错误：等待紧接着的 close 事件统一进入遮罩/重连逻辑
           if (msg.code === 'RATE_LIMITED' && uiStatus === 'connected') {
-            showToast('操作过于频繁，请稍后再试');
+            showToast('尝试次数过多，请稍后再试', { error: true });
           }
           return;
         }
-        showToast(NONFATAL_ERROR_TEXT[msg.code] || msg.message || '操作失败');
+        showToast(NONFATAL_ERROR_TEXT[msg.code] || msg.message || '操作失败', { error: true });
         updateControls();
       }
 
@@ -1924,7 +2114,7 @@
             if (token !== pollToken) return;
 
             if (statusResponse.status !== 200) {
-              setFrameNotice('画面暂不可用（HTTP ' + statusResponse.status + '），正在重试…');
+              setFrameNotice(statusResponse.status === 503 ? '发起端尚未输出画面' : '画面暂不可用，正在重试…');
               markFrameUnavailable();
               delay = CONFIG.slowPollMs;
             } else {
@@ -1957,15 +2147,15 @@
                     delay = CONFIG.statusPollIntervalMs;
                   }
                 } else if (response.status === 503) {
-                  setFrameNotice('发起端已连接，等待画面…');
+                  setFrameNotice('发起端尚未输出画面');
                   markFrameUnavailable();
                   delay = CONFIG.slowPollMs;
                 } else if (response.status === 403) {
-                  setFrameNotice('画面令牌已失效，请刷新页面后重新配对…');
+                  setFrameNotice('画面已失效，请刷新页面后重新配对…');
                   markFrameUnavailable();
                   delay = CONFIG.slowPollMs;
                 } else {
-                  setFrameNotice('画面暂不可用（HTTP ' + response.status + '），正在重试…');
+                  setFrameNotice('画面暂不可用，正在重试…');
                   markFrameUnavailable();
                   delay = CONFIG.slowPollMs;
                 }
@@ -1973,7 +2163,7 @@
             }
           } catch (err) {
             if (token !== pollToken) return;
-            setFrameNotice('正在等待发起端画面…');
+            setFrameNotice('发起端已连接，等待画面…');
             markFrameUnavailable();
             delay = CONFIG.slowPollMs;
           }
@@ -2173,7 +2363,7 @@
           return;
         }
         if (!sendMessage({ type: 'undo' })) {
-          showToast('连接已断开，正在重连…');
+          showToast('连接已断开，正在重连…', { error: true });
           return;
         }
         undoPending = true;
@@ -2183,6 +2373,7 @@
       function openConfirm() {
         if (!canDraw() || clearPending) return;
         el.confirmOverlay.hidden = false;
+        setAppInert(true);
         setTimeout(() => {
           try { el.confirmCancel.focus(); } catch (err) { /* ignore */ }
         }, 0);
@@ -2191,6 +2382,7 @@
       function closeConfirm(restoreFocus) {
         if (!el.confirmOverlay || el.confirmOverlay.hidden) return;
         el.confirmOverlay.hidden = true;
+        setAppInert(false);
         if (restoreFocus) {
           try { el.clearBtn.focus(); } catch (err) { /* ignore */ }
         }
@@ -2205,7 +2397,7 @@
         if (!sendMessage({ type: 'clear_all' })) {
           clearPending = false;
           updateControls();
-          showToast('连接已断开，正在重连…');
+          showToast('连接已断开，正在重连…', { error: true });
         }
       }
 
@@ -2256,7 +2448,7 @@
           point,
         });
         if (!started) {
-          showToast('连接已断开，正在重连…');
+          showToast('连接已断开，正在重连…', { error: true });
           return;
         }
 
