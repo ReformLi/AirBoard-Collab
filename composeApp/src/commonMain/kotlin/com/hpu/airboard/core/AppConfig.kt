@@ -10,7 +10,7 @@ object AppConfig {
     const val APP_NAME: String = "AirBoard"
     const val APP_NAME_ZH: String = "同屏批注"
     const val APP_SLOGAN: String = "免安装的局域网同屏与实时批注工具"
-    const val APP_VERSION: String = "0.1.0"
+    const val APP_VERSION: String = "1.0.0"
     const val PROTOCOL_VERSION: Int = 1
 
     // ===== 本地服务 =====

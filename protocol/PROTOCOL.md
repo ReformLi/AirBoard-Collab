@@ -103,7 +103,7 @@ X-Frame-Height: 540
 ```json
 {
   "app": "AirBoard",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "protocolVersion": 1,
   "running": true,
   "sharing": true,

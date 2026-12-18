@@ -293,14 +293,14 @@ curl -s -o frame.jpg -w "%{http_code} %{size_download}\n" http://192.168.1.23:80
 
 > 前置：JDK 21（`JAVA_HOME` 指向含 `jpackage` 的 JDK 21）；按 `README.md` 第 11 节构建便携包 `:composeApp:packagePortable`（或安装包 `:composeApp:packageDistribution`）。以下项针对**解压/安装后的产物**，不是 `:composeApp:run` 的开发运行。
 
-- [ ] 产物已生成且未入库：`composeApp/build/compose/binaries/main/portable/AirBoard-0.1.0-<os>-<arch>.zip` 存在；`git status --short` 无 `.zip/.msi/.dmg/.deb` 残留。
+- [ ] 产物已生成且未入库：`composeApp/build/compose/binaries/main/portable/AirBoard-1.0.0-<os>-<arch>.zip` 存在；`git status --short` 无 `.zip/.msi/.dmg/.deb` 残留。
 - [ ] 解压便携包并启动 `AirBoard/AirBoard.exe`（macOS 为 `AirBoard.app`，Linux 为安装后的启动器），应用窗口正常打开，标题为“AirBoard 同屏批注”，无缺失模块/类错误。
 - [ ] **托盘**：系统托盘出现 AirBoard 图标（程序绘制，不依赖外部资源文件）；右键菜单“显示主窗口 / 停止共享 / 退出”可用；未共享时“停止共享”禁用；双击图标恢复窗口；最小化到托盘后任务栏不显示窗口，托盘仍在。
 - [ ] **屏幕选择**：首页“共享屏幕”下拉可见且列出本机屏幕（`屏幕 N（主屏 / 宽×高 @缩放）`）；选择后开始共享，`/status` 的帧尺寸与所选屏幕比例一致；共享中下拉禁用并提示“共享中不能切换屏幕，请先停止共享”。
 - [ ] **Web 页面**：点击“开始共享”后，同 Wi-Fi 浏览器访问 `http://<PC-IP>:<实际端口>` 可加载页面（`WebAssets.INDEX_HTML` 已内置于 jar，不依赖外部 `web/www/index.html`）；输入配对码后能看到画面；`/frame.jpg?token=…` 与 `/status` 正常。
 - [ ] **标注回传**：浏览器绘制后 PC 端首页 Canvas 实时渲染；托盘最小化后继续共享，恢复窗口后画布状态一致。
 - [ ] **首次运行提示**：Windows 未签名产物在 SmartScreen 提示下可继续运行；macOS 未公证产物可在“隐私与安全性”中允许打开（按实际平台勾选）。
-- [ ] **版本一致**：首页/`/status` 版本与 `AppConfig.APP_VERSION`（0.1.0）一致；Windows 安装包文件名为 `AirBoard-0.1.0.msi`（如已生成）。
+- [ ] **版本一致**：首页/`/status` 版本与 `AppConfig.APP_VERSION`（1.0.0）一致；Windows 安装包文件名为 `AirBoard-1.0.0.msi`（如已生成）。
 
 ---
 

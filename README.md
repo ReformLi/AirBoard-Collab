@@ -290,7 +290,7 @@ AirBoard-Collab/
 
 ## 11. 桌面端打包（Phase 2 批次 4）
 
-> 打包脚本使用 Compose Multiplatform 的 `nativeDistributions`（底层调用 JDK 内置 `jpackage`），版本号唯一来源为 `commonMain/core/AppConfig.kt` 的 `APP_VERSION`（当前 `0.1.0`），构建期自动同步到 `packageVersion` 与 Android `versionName`。
+> 打包脚本使用 Compose Multiplatform 的 `nativeDistributions`（底层调用 JDK 内置 `jpackage`），版本号唯一来源为 `commonMain/core/AppConfig.kt` 的 `APP_VERSION`（当前 `1.0.0`），构建期自动同步到 `packageVersion` 与 Android `versionName`。
 
 ### 11.1 环境要求
 
@@ -343,4 +343,4 @@ export JAVA_HOME="<JDK 21 路径>"
 - **Windows**：首次运行 `AirBoard.exe` 或安装 MSI 可能出现 SmartScreen 提示“Windows 已保护你的电脑 / 未知发布者”，需点击“更多信息 → 仍要运行”；
 - **macOS**：未签名且未公证，首次打开会被 Gatekeeper 阻止，需在“系统设置 → 隐私与安全性”点击“仍要打开”，或右键应用选择“打开”；
 - **Linux**：`.deb` 未指定签名仓库，`dpkg -i` 安装；桌面托盘在 GNOME 上可能需要 AppIndicator 扩展，无托盘时自动降级为两选项关窗；
-- **已知限制**：macOS 包版本当前固定为 `1.0.0`（Compose 1.7.3 要求包版本主版本 > 0，而 `APP_VERSION` 为 `0.1.0`）；音视频/图像采集依赖桌面环境；`packagePortable` 仅生成当前 OS/架构产物。
+- **已知限制**：Compose 1.7.3 要求 macOS 包版本主版本 > 0，构建脚本在 `APP_VERSION` 主版本为 0 时才回退到 `1.0.0`；当前 `APP_VERSION = 1.0.0` 已与 macOS 包版本同源；音视频/图像采集依赖桌面环境；`packagePortable` 仅生成当前 OS/架构产物。

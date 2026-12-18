@@ -68,9 +68,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -186,7 +190,7 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
         val isRunning = uiState.serverState is ServerState.Running
         val sharePort = uiState.status.port.takeIf { it > 0 } ?: AppConfig.DEFAULT_PORT
         val shareHost = uiState.status.addresses.firstOrNull() ?: localIp
-        val shareUrl = "http://${shareHost ?: "127.0.0.1"}:$sharePort"
+        val shareUrl = "http://${shareHost ?: "127.0.0.1"}:$sharePort/"
         val pairingCode = uiState.session?.pairingCode
 
         val copyText: (String, String) -> Unit = { field, text ->
@@ -218,26 +222,18 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
                         .widthIn(max = 480.dp)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        // 顶部留白 ≥ 40dp（规范 2.1）；窄屏标题 26sp（规范 4 节断点表）
-                        .padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 24.dp),
+                        // 顶部留白收紧（含系统状态栏后 Android 约 44dp、桌面 20dp）；窄屏标题 26sp（规范 4 节断点表）
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 24.dp),
                 ) {
-                    BrandRow()
+                    AppTitleRow()
 
-                    Spacer(Modifier.height(24.dp))
-
-                    Text(
-                        text = "同屏批注",
-                        color = AirBoardColors.TextPrimary,
-                        fontSize = if (narrow) 26.sp else 28.sp,
-                        lineHeight = if (narrow) 32.sp else 34.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         text = AppConfig.APP_SLOGAN,
                         color = AirBoardColors.TextMuted,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
+                        // label 角色：13 / 18 / 400，轻于标题不抢视觉焦点
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                     )
 
                     Spacer(Modifier.height(24.dp))
@@ -295,7 +291,7 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
                     Spacer(Modifier.height(20.dp))
 
                     Text(
-                        text = "AirBoard v${AppConfig.APP_VERSION} · 纯局域网 · 不经过公网服务器",
+                        text = "$platformName · v${AppConfig.APP_VERSION} · 纯局域网 · 不经过公网服务器",
                         modifier = Modifier.fillMaxWidth(),
                         color = AirBoardColors.TextMuted,
                         fontSize = 12.sp,
@@ -342,43 +338,39 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
 }
 
 @Composable
-private fun BrandRow() {
+private fun AppTitleRow() {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                // 状态点 12–14px（规范 1.5.5 图标规范）
-                .size(12.dp)
+                // 状态点与 title 字阶匹配，避免喧宾夺主
+                .size(8.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(AirBoardColors.Accent),
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            // section 角色：16 / 22 / 600（规范 1.2）
-            text = AppConfig.APP_NAME,
-            color = AirBoardColors.TextPrimary,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = AirBoardColors.TextPrimary)) {
+                    append(AppConfig.APP_NAME)
+                }
+                // 橙色短横与左侧状态点呼应，形成统一的品牌标题
+                withStyle(SpanStyle(color = AirBoardColors.Accent)) {
+                    append(" - ")
+                }
+                withStyle(SpanStyle(color = AirBoardColors.TextPrimary)) {
+                    append(AppConfig.APP_NAME_ZH)
+                }
+            },
+            // title 角色：20 / 26 / 600（规范 1.2），比 15sp 副标题略突出但不突兀
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(AirBoardColors.Surface)
-                .border(1.dp, AirBoardColors.Border, RoundedCornerShape(999.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(
-                // 规范 2.1 布局图品牌行：`Android · v0.1.0`
-                text = "$platformName · v${AppConfig.APP_VERSION}",
-                color = AirBoardColors.TextMuted,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
     }
 }
 
@@ -402,30 +394,25 @@ private fun StatusCard(
         (uiState.busy && uiState.serverState is ServerState.Running)
     val badge = statusBadgeOf(uiState)
 
-    // 地址行：共享中且有地址 → 显示“IP:端口/主机名”；启动失败 → “—”；其余 → 本机 IP:首选端口
+    // 地址行：共享中且有地址 → 显示完整 URL（http://IP:端口/）；启动失败 → “—”；其余 → 本机完整 URL
     val addressValue: String
     val addressCopyable: Boolean
-    val addressCopyText: String
     when {
         isRunning && shareHost != null -> {
-            addressValue = shareUrl.removePrefix("http://")
+            addressValue = shareUrl
             addressCopyable = true
-            addressCopyText = shareUrl
         }
         uiState.serverState is ServerState.Error && !uiState.busy -> {
             addressValue = "—"
             addressCopyable = false
-            addressCopyText = ""
         }
         localIp != null -> {
-            addressValue = "$localIp:$sharePort"
+            addressValue = "http://$localIp:$sharePort/"
             addressCopyable = true
-            addressCopyText = shareUrl
         }
         else -> {
             addressValue = "未获取到局域网 IP"
             addressCopyable = false
-            addressCopyText = ""
         }
     }
 
@@ -469,20 +456,17 @@ private fun StatusCard(
         // 分区标题与内容间距 12（规范 1.3）
         Spacer(Modifier.height(12.dp))
 
-        InfoRow(
+        AddressRow(
             label = "局域网地址",
             value = addressValue,
-            // 空闲/错误/无 IP 时灰显（规范 2.2；「—」用 textMuted）
-            valueColor = if (isRunning && shareHost != null) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
-            monospace = true,
-            // 窄屏（< 480dp）：状态行标签与值可两行排布（规范 4 节），避免地址在数字中间折行
-            stackOnCompact = true,
+            isUrl = addressCopyable,
+            highlighted = isRunning && shareHost != null,
             trailing = if (addressCopyable) {
                 {
                     CopyChip(
                         label = "复制",
                         active = copiedField == FIELD_URL,
-                        onClick = { onCopy(FIELD_URL, addressCopyText) },
+                        onClick = { onCopy(FIELD_URL, addressValue) },
                     )
                 }
             } else {
@@ -905,20 +889,21 @@ private fun CopyChip(
     }
 }
 
+/** 局域网地址行：以「浏览器地址栏」样式呈现完整 URL（协议灰 / 主机强调色）。 */
 @Composable
-private fun InfoRow(
+private fun AddressRow(
     label: String,
     value: String,
-    valueColor: Color = AirBoardColors.TextPrimary,
-    monospace: Boolean = false,
-    large: Boolean = false,
-    stackOnCompact: Boolean = false,
+    isUrl: Boolean,
+    highlighted: Boolean,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val compact = LocalCompactHome.current
-    if (compact && stackOnCompact) {
-        // 规范 4 节窄屏：状态行标签与值同行或两行（标签一行、值 + 操作一行）
-        Column(modifier = Modifier.fillMaxWidth()) {
+    // 标签 + 复制按钮同行，地址栏胶囊独占一行：两端一致，长 IP 也不会被挤到省略
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = label,
                 color = AirBoardColors.TextMuted,
@@ -926,28 +911,75 @@ private fun InfoRow(
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = value,
-                    modifier = Modifier.weight(1f),
-                    color = valueColor,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Normal,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-                )
-                if (trailing != null) {
-                    Spacer(Modifier.width(8.dp))
-                    trailing()
-                }
+            if (trailing != null) {
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                trailing()
             }
         }
-        return
+        Spacer(Modifier.height(6.dp))
+        AddressPill(
+            value = value,
+            isUrl = isUrl,
+            highlighted = highlighted,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
+}
+
+@Composable
+private fun AddressPill(
+    value: String,
+    isUrl: Boolean,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val hostColor = when {
+        !isUrl -> AirBoardColors.TextMuted
+        highlighted -> AirBoardColors.Accent
+        else -> AirBoardColors.TextPrimary
+    }
+    val text = if (isUrl && value.startsWith("http://")) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = AirBoardColors.TextMuted)) { append("http://") }
+            withStyle(SpanStyle(color = hostColor)) { append(value.removePrefix("http://")) }
+        }
+    } else {
+        AnnotatedString(value, SpanStyle(color = hostColor))
+    }
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(AirBoardColors.SurfaceRaised)
+            .border(
+                width = 1.dp,
+                color = if (highlighted) AirBoardColors.Accent.copy(alpha = 0.38f) else AirBoardColors.Border,
+                shape = shape,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(
+    label: String,
+    value: String,
+    valueColor: Color = AirBoardColors.TextPrimary,
+    monospace: Boolean = false,
+    large: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -965,13 +997,13 @@ private fun InfoRow(
             text = value,
             modifier = Modifier.weight(1f),
             color = valueColor,
-            fontSize = if (large) 32.sp else 15.sp,
-            lineHeight = if (large) 38.sp else 22.sp,
-            // body 15/22/400；配对码 code 32/38/700（规范 1.2）
-            fontWeight = if (large) FontWeight.Bold else FontWeight.Normal,
+            fontSize = if (large) 20.sp else 15.sp,
+            lineHeight = if (large) 28.sp else 22.sp,
+            // body 15/22/400；配对码 code 20/28/600（规范 1.2，与 title 同阶避免过大）
+            fontWeight = if (large) FontWeight.SemiBold else FontWeight.Normal,
             fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-            // code 角色字距 0.18em（32sp × 0.18 ≈ 5.76sp）；其余角色无字距
-            letterSpacing = if (large) 5.76.sp else 0.sp,
+            // code 角色字距 0.12em（20sp × 0.12 = 2.4sp）；其余角色无字距
+            letterSpacing = if (large) 2.4.sp else 0.sp,
             textAlign = TextAlign.End,
         )
         if (trailing != null) {
