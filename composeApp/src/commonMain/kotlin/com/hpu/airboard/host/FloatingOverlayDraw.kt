@@ -131,6 +131,18 @@ internal fun clampOverlayPanelPosition(
 }
 
 /**
+ * Android 悬浮工具栏（组 6）以主按钮（面板顶边）为锚点的纵向定位（像素）：
+ * - 折叠 / 展开都从 [anchorY] 开始布置——展开向下生长、折叠向上收回，主按钮位置保持不动；
+ * - 仅当展开后下方空间不足（`anchorY + panelHeight > screenHeight`）时，把面板上移到恰好放得下
+ *   （`y = screenHeight - panelHeight`）；调用方后续以新位置作为 [anchorY]，折叠时顶边同样不动；
+ * - `anchorY < 0` 或屏幕高度非法时夹到 0，面板高于屏幕时贴顶（`y = 0`）。
+ */
+internal fun overlayToolbarYKeepingTop(anchorY: Int, panelHeight: Int, screenHeight: Int): Int {
+    val maxY = (screenHeight - panelHeight.coerceAtLeast(0)).coerceAtLeast(0)
+    return anchorY.coerceIn(0, maxY)
+}
+
+/**
  * 撤销按钮可用性判定（规范 2.6 / 2.7 / 裁决 Q7）：
  * 是否存在归属 [clientId]（Android 为 `android-overlay`，PC 为 `desktop-overlay`）的已完成笔画；
  * 数据来自本地 [StrokeSnapshot]。

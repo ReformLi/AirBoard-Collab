@@ -48,19 +48,23 @@ internal interface DesktopOverlayToolbarListener {
 }
 
 /**
- * PC 桌面置顶批注层的悬浮工具栏（AWT 自绘，独立 `JWindow`；组 4 重写为竖排形态）。
+ * PC 桌面置顶批注层的悬浮工具栏（AWT 自绘，独立 `JWindow`；组 4 重写为竖排形态，组 7 紧凑化 + 仅主按钮拖动）。
  *
- * 与 Android 悬浮工具栏（组 2-C/2-D）结构一致，差异为本批无设置弹框 / 线宽按钮：
+ * 与 Android 悬浮工具栏（组 6 / 2.6）结构一致，差异为本批无设置弹框 / 线宽按钮：
  * - 竖排自上而下：主按钮（折叠/展开 + 编辑/观看整合）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空；
- * - 默认折叠只显示主按钮（68×60），展开显示全部 7 个按钮（68×348）；按钮 52×44、间距 4、内边距 8；
- * - 面板底色 #0E1014 90% + 1px #2A2F3A 描边 + 圆角 14，整体 alpha 固定 90%；
+ * - 默认折叠只显示主按钮（54×48），展开显示全部 7 个按钮（54×294）；按钮 44×38、间距 3、内边距 5
+ *   （组 7 紧凑化，原 68×60 / 348、按钮 52×44、间距 4、内边距 8）；
+ * - 面板底色 #0E1014 90% + 1px #2A2F3A 描边 + 圆角 12，整体 alpha 固定 90%；
  * - 主按钮：折叠态铅笔图标于 #1F232C 底 + accent 图标；展开态眼睛图标于实心 accent 底 + onAccent 图标；
  * - 工具单选（编辑模式下必有且只有一个高亮，默认画笔）；选中 accentSoft 底 + accent 图标；
  * - 撤销无可撤销笔画时禁用（opacity 0.38 且不响应点击）；清空位于末尾（Secondary 底 + danger 图标）；
  * - 图标由 [DesktopOverlayIcons] 以 Graphics2D 自绘（24×24、1.8 描边、圆头圆角，与 Android 矢量图同源）。
  *
- * 手势：短按（按下与松开在同一按钮内）触发动作；移动超过 8 逻辑像素进入拖动并取消点击，
- * 拖动期间不触发任何按钮；松手后停在当前位置（PC 不吸附）。
+ * 手势：
+ * - 短按（按下与松开在同一按钮内）触发动作；
+ * - **仅主按钮可拖动**：按住主按钮移动超过 8 逻辑像素即进入拖动并取消点击（无需长按）；
+ * - 非主按钮与面板空白区移动超过阈值只取消本次点击，不移动工具栏；
+ * - 拖动期间不触发任何按钮；松手后停在当前位置（PC 不吸附）。
  * tooltip：自绘轻量 `JWindow` 气泡（不依赖 Swing ToolTipManager——工具栏窗口不可聚焦，
  * 系统 tooltip 不会弹出），悬停 450ms 后在面板外侧显示当前按钮文案（编辑/观看/画笔/…/清空）。
  */
@@ -70,15 +74,16 @@ internal class DesktopOverlayToolbarView(
 ) : JPanel() {
 
     companion object {
-        const val BUTTON_WIDTH: Int = 52
-        const val BUTTON_HEIGHT: Int = 44
-        const val GAP: Int = 4
-        const val PADDING: Int = 8
+        /** 组 7 紧凑尺寸（与 Android 2.6 一致）：面板宽 54 = 5 + 44 + 5，折叠 48、展开 294 = 7×38 + 6×3 + 5×2。 */
+        const val BUTTON_WIDTH: Int = 44
+        const val BUTTON_HEIGHT: Int = 38
+        const val GAP: Int = 3
+        const val PADDING: Int = 5
         const val PANEL_WIDTH: Int = PADDING * 2 + BUTTON_WIDTH
         const val COLLAPSED_HEIGHT: Int = PADDING * 2 + BUTTON_HEIGHT
         const val PANEL_HEIGHT: Int = PADDING * 2 + BUTTON_HEIGHT * 7 + GAP * 6
-        const val PANEL_RADIUS: Int = 14
-        const val BUTTON_RADIUS: Int = 10
+        const val PANEL_RADIUS: Int = 12
+        const val BUTTON_RADIUS: Int = 8
 
         /** 展开态按钮顺序（索引即按钮序号）；折叠态只显示索引 0（主按钮）。 */
         val ACTIONS: List<DesktopToolbarAction> = listOf(
@@ -226,7 +231,7 @@ internal class DesktopOverlayToolbarView(
         drawState = state
         preferredSize = preferredPanelSize(state.panelExpanded)
         if (expansionChanged) {
-            // 展开 / 折叠后窗口高度变化（底边不动、顶部移动），指针实际落在哪个按钮已改变：
+            // 展开 / 折叠后窗口高度变化（顶边不动、底边移动），指针实际落在哪个按钮已改变：
             // 清空悬停态与 tooltip，等下一次真实鼠标移动重新计算
             pressedIndex = null
             hoveredIndex = null
@@ -237,7 +242,7 @@ internal class DesktopOverlayToolbarView(
     }
 
     // ------------------------------------------------------------------------
-    // 指针手势：点击 / 拖动（阈值 8 逻辑像素，松手不吸附）
+    // 指针手势：点击 / 仅主按钮按住拖动（阈值 8 逻辑像素，松手不吸附）
     // ------------------------------------------------------------------------
 
     private fun handlePressed(e: MouseEvent) {
@@ -263,6 +268,13 @@ internal class DesktopOverlayToolbarView(
                     thresholdPx,
                 )
             ) {
+                return
+            }
+            if (pressedIndex != 0) {
+                // 仅主按钮可拖动：其他按钮 / 面板空白区移动超过阈值只取消本次点击，不移动工具栏
+                pressedIndex = null
+                hoveredIndex = null
+                hideTooltip()
                 return
             }
             dragging = true

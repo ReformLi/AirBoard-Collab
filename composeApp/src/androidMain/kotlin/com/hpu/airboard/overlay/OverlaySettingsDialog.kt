@@ -1,6 +1,8 @@
 package com.hpu.airboard.overlay
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -30,8 +32,9 @@ import kotlin.math.roundToInt
  * 画笔大小（2 / 4 / 8 三档单选）→ 悬浮框透明度（30–100%，步进 5%，拖动实时回调）→ 清空图层（点击后卡片内切换
  * 为二次确认视图，不叠加新窗口；“取消”返回设置视图，“确认清空”回调后关闭弹框）。
  *
- * 交互：点击遮罩（卡片外任意区域）关闭；返回键关闭；关闭后由宿主恢复工具栏交互；弹框本身不透明，
- * 透明度只作用于工具栏面板（由宿主设置 `toolbar.alpha`），不影响本弹框。
+ * 交互：卡片右上角圆形“×”关闭按钮（设置视图与确认视图均常驻，类似广告关闭键）、点击遮罩（卡片外任意区域）关闭、
+ * 返回键关闭；关闭后由宿主恢复工具栏交互；弹框本身不透明，透明度只作用于工具栏面板
+ * （由宿主设置 `toolbar.alpha`），不影响本弹框。
  */
 internal class OverlaySettingsDialog(
     private val context: Context,
@@ -49,7 +52,7 @@ internal class OverlaySettingsDialog(
         /** 用户在二次确认视图点击“确认清空”。 */
         fun onClearConfirmed()
 
-        /** 弹框已关闭（遮罩 / 返回键 / 确认清空 / 宿主主动关闭）。 */
+        /** 弹框已关闭（右上角 × / 遮罩 / 返回键 / 确认清空 / 宿主主动关闭）。 */
         fun onDismissed()
     }
 
@@ -152,11 +155,8 @@ internal class OverlaySettingsDialog(
         }
     }
 
-    private fun buildCard(): LinearLayout {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = dp(20)
-            setPadding(pad, pad, pad, pad)
+    private fun buildCard(): FrameLayout {
+        val card = FrameLayout(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16).toFloat()
@@ -167,10 +167,26 @@ internal class OverlaySettingsDialog(
             elevation = dp(12).toFloat()
             clipToOutline = false
         }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dp(20)
+            setPadding(pad, pad, pad, pad)
+        }
         settingsContent = buildSettingsContent()
         confirmContent = buildConfirmContent().apply { visibility = View.GONE }
-        card.addView(settingsContent, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        card.addView(confirmContent, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        content.addView(settingsContent, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        content.addView(confirmContent, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        card.addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+
+        // 右上角关闭按钮（类似广告的圆形 ×）：两视图常驻，点击直接关闭整个弹框
+        val closeButton = CloseButtonView(context) { dismiss() }
+        card.addView(
+            closeButton,
+            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(8)
+                marginEnd = dp(8)
+            },
+        )
         return card
     }
 
@@ -267,6 +283,8 @@ internal class OverlaySettingsDialog(
             setLineSpacing(dp(4).toFloat(), 1f)
             minHeight = dp(48)
             gravity = Gravity.CENTER_VERTICAL
+            // 为右上角常驻的关闭 × 留出避让空间，避免窄屏/确认视图文案与按钮重叠
+            setPadding(0, 0, dp(28), 0)
         }
         content.addView(message, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val buttons = LinearLayout(context).apply {
@@ -397,8 +415,56 @@ internal class OverlaySettingsDialog(
         (value * context.resources.displayMetrics.density + 0.5f).roundToInt()
 
     /**
+     * 卡片右上角关闭按钮（类似广告的圆形 ×）：半透明深色圆底 + 1px 半透明白描边 + 白色 1.8dp 圆头交叉线，
+     * 仅复用既有色令牌，不新增设计色。按下时圆底加深，点击回调 [onClick]。
+     */
+    private class CloseButtonView(context: Context, onClick: () -> Unit) : View(context) {
+        private val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(NORMAL_BG)
+            setStroke(dp(1f), OverlaySettingsColors.SWATCH_EDGE)
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = OverlaySettingsColors.TEXT
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.8f).toFloat()
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        init {
+            background = circle
+            isClickable = true
+            isFocusable = true
+            contentDescription = "关闭设置"
+            setOnClickListener { onClick() }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = dp(5.5f)
+            canvas.drawLine(cx - r, cy - r, cx + r, cy + r, strokePaint)
+            canvas.drawLine(cx - r, cy + r, cx + r, cy - r, strokePaint)
+        }
+
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            circle.setColor(if (isPressed) PRESSED_BG else NORMAL_BG)
+        }
+
+        private fun dp(value: Float): Int =
+            (value * resources.displayMetrics.density + 0.5f).roundToInt()
+
+        companion object {
+            private val NORMAL_BG = 0x4D2A2F3A
+            private val PRESSED_BG = 0x802A2F3A.toInt()
+        }
+    }
+
+    /**
      * 弹框根视图（遮罩）：拦截卡片外的 DOWN 触摸关闭弹框；拦截返回键关闭弹框。
-     * 卡片自身可点击，因此点在卡片内（含空白处）不会触发关闭。
+     * 卡片自身可点击，因此点在卡片内（含空白处）不会触发关闭（右上角 × 除外，由按钮自身处理）。
      */
     private class DimOverlayRoot(context: Context) : FrameLayout(context) {
 

@@ -16,6 +16,7 @@ import kotlin.test.assertTrue
  *    不支持时入口优先展示“不支持”状态，不提供开启/隐藏操作；
  * 6b. 窗口标志：任何 API 都不请求 FLAG_SECURE（方案 A），其余穿透/全屏/硬件加速标志保持；
  * 6c. 窗口类型：API 26+ 一律 TYPE_APPLICATION_OVERLAY（含 API 26/27），仅 API < 26 回退 TYPE_PHONE；
+ * 6d. 工具栏纵向定位（组 6）：以主按钮（顶边）为锚点向下展开 / 向上折叠；仅下方空间不足时上移到恰好放得下；
  * 7. 节流：30fps 上限（33ms 间隔），首帧立即绘制。
  */
 class FloatingOverlayUiTest {
@@ -199,6 +200,20 @@ class FloatingOverlayUiTest {
         assertTrue(active.hint.contains("（再点“观看”恢复触摸穿透）"), "显示中提示应改为“再点‘观看’”")
         assertFalse(active.hint.contains("再点“完成”"), "不得残留旧的“再点‘完成’”文案")
         assertTrue(active.hint.contains("点右下角工具栏“编辑”"), "进入编辑的入口文案保持不变")
+    }
+
+    @Test
+    fun androidToolbarExpandsDownwardAndShiftsOnlyWhenBottomSpaceInsufficient() {
+        // 空间充足：顶边（主按钮）固定，展开向下生长、折叠向上收回（顶边均不变）
+        assertEquals(300, overlayToolbarYKeepingTop(anchorY = 300, panelHeight = 294, screenHeight = 1200))
+        assertEquals(300, overlayToolbarYKeepingTop(anchorY = 300, panelHeight = 48, screenHeight = 1200))
+        // 下方空间不足：上移到恰好放得下（1200 - 294 = 906），主按钮随面板一起上移
+        assertEquals(906, overlayToolbarYKeepingTop(anchorY = 1000, panelHeight = 294, screenHeight = 1200))
+        // 上移后的新顶边即当前位置：折叠时保持不动，不再跳回旧位置
+        assertEquals(906, overlayToolbarYKeepingTop(anchorY = 906, panelHeight = 48, screenHeight = 1200))
+        // 边界：顶部越界夹到 0；面板高于屏幕可用区时贴顶
+        assertEquals(0, overlayToolbarYKeepingTop(anchorY = -20, panelHeight = 48, screenHeight = 1200))
+        assertEquals(0, overlayToolbarYKeepingTop(anchorY = 500, panelHeight = 2000, screenHeight = 1200))
     }
 
     @Test

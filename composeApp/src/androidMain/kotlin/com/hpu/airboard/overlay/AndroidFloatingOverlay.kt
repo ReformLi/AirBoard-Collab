@@ -32,6 +32,7 @@ import com.hpu.airboard.host.hasFinishedStrokeFrom
 import com.hpu.airboard.host.isFloatingOverlaySupported
 import com.hpu.airboard.host.nearestOverlayDockEdge
 import com.hpu.airboard.host.overlayDockX
+import com.hpu.airboard.host.overlayToolbarYKeepingTop
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
 import kotlinx.coroutines.CoroutineScope
@@ -73,11 +74,13 @@ data class FloatingOverlayState(
  * - 交互（模式切换，不重建窗口，仅 `updateViewLayout` 更新 `flags`）：
  *   - 观看模式：`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`，触摸穿透到底下的应用；
  *   - 绘制模式：保留 `FLAG_NOT_FOCUSABLE`（不抢焦点、不拦截返回/主页键），移除 `FLAG_NOT_TOUCHABLE` 拦截触摸；
- *   - 模式只能由用户点击工具栏主按钮（折叠态“编辑”铅笔 / 展开态“观看”眼睛）显式切换，不自动切换；
- * - 工具栏（方案 T1-a；组 2 重构）：独立小 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY`、`FLAG_NOT_FOCUSABLE |
- *   FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），
- *   竖排悬浮框默认折叠只显示主按钮（宽 68dp、高约 60dp），点击主按钮展开为编辑模式（7 个图标按钮）；
- *   长按 500ms 后拖动，松手 200ms 吸附最近左 / 右边缘并持久化位置；工具栏内容见 [OverlayToolbarView]；
+ *   - 模式只能由用户点击工具栏主按钮（折叠态“编辑”铅笔 / 展开态“观看”三横线 `ic_overlay_main`）显式切换，不自动切换；
+ * - 工具栏（方案 T1-a；组 2 重构、组 6 紧凑化）：独立小 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY`、`FLAG_NOT_FOCUSABLE |
+ *   `FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），
+ *   竖排悬浮框默认折叠只显示主按钮（宽 54dp、高 48dp），点击主按钮展开为编辑模式（7 个图标按钮、高 294dp）；
+ *   展开以主按钮（面板顶边）为锚点向下生长、折叠向上收回，主按钮位置保持不动，
+ *   仅展开后下方空间不足时整体上移到恰好放得下（此后以新位置为准，折叠时保持不动）；
+ *   只有主按钮支持按住直接拖动（无需长按），松手 200ms 吸附最近左 / 右边缘并持久化位置；工具栏内容见 [OverlayToolbarView]；
  * - 采集隔离（方案 A，已采用）：**不使用 `FLAG_SECURE`**。实测全屏 `FLAG_SECURE` 悬浮窗在 Android 9 真机与
  *   Android 15 模拟器上都会让 MediaProjection 采集整屏黑屏（`SurfaceFlinger: FB is protected`），
  *   因此接受悬浮层上的标注**以及工具栏**被采集进 `/frame.jpg`（浏览器端会出现与本地 canvas 重合的二次渲染）；
@@ -114,7 +117,7 @@ object AndroidFloatingOverlay {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var collectJob: Job? = null
 
-    // 工具栏窗口（方案 T1-a；组 2-C：竖排可拖动吸附左右边缘）
+    // 工具栏窗口（方案 T1-a；组 2-C 竖排；组 6 紧凑化 + 顶边锚点向下展开 + 仅主按钮按住拖动吸附左右边缘）
     private var appContextRef: Context? = null
     private var toolbarView: OverlayToolbarView? = null
     private var toolbarParams: WindowManager.LayoutParams? = null
@@ -395,15 +398,17 @@ object AndroidFloatingOverlay {
         overlayView?.setDrawState(drawState)
         val toolbar = toolbarView
         toolbar?.render(drawState)
-        relayoutToolbarKeepingBottomEdge()
+        relayoutToolbarKeepingTopAnchor()
     }
 
     /**
-     * 展开 / 折叠后重算工具栏窗口尺寸与位置：
-     * - 保持面板底边不动（展开向上生长、折叠向下收回），并约束在屏幕可用区内；
+     * 展开 / 折叠后重算工具栏窗口尺寸与位置（组 6：向下展开、向上折叠）：
+     * - 以当前面板顶边（主按钮所在边）为锚点：展开向下生长、折叠向上收回，主按钮位置不动；
+     * - 仅当展开后下方空间不足时，把面板上移到恰好放得下（`y = screenHeight - newHeight`），
+     *   此后以新位置为准（折叠时顶边仍不动，不再跳回旧位置）；
      * - 水平方向保持当前吸附边缘（左 / 右）。
      */
-    private fun relayoutToolbarKeepingBottomEdge() {
+    private fun relayoutToolbarKeepingTopAnchor() {
         val manager = windowManager ?: return
         val toolbar = toolbarView ?: return
         val params = toolbarParams ?: return
@@ -411,7 +416,6 @@ object AndroidFloatingOverlay {
         if (screenWidth <= 0 || screenHeight <= 0) return
         snapAnimator?.cancel()
         snapAnimator = null
-        val oldBottom = params.y + params.height
         toolbar.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -420,7 +424,7 @@ object AndroidFloatingOverlay {
         val newHeight = toolbar.measuredHeight.coerceAtLeast(1)
         val (x, y) = clampOverlayPanelPosition(
             x = overlayDockX(toolbarEdge, screenWidth, newWidth, dp(TOOLBAR_MARGIN_DP)),
-            y = oldBottom - newHeight,
+            y = overlayToolbarYKeepingTop(params.y, newHeight, screenHeight),
             screenWidth = screenWidth,
             screenHeight = screenHeight,
             panelWidth = newWidth,
@@ -677,7 +681,7 @@ object AndroidFloatingOverlay {
         }
         val (x, y) = clampOverlayPanelPosition(
             x = overlayDockX(toolbarEdge, screenWidth, params.width, dp(TOOLBAR_MARGIN_DP)),
-            y = desiredY,
+            y = overlayToolbarYKeepingTop(desiredY, params.height, screenHeight),
             screenWidth = screenWidth,
             screenHeight = screenHeight,
             panelWidth = params.width,
@@ -720,7 +724,7 @@ object AndroidFloatingOverlay {
         return edge to ratio
     }
 
-    /** 持久化吸附边缘与垂直位置比例（y / 屏幕可用高度），旋转后按新高度等比还原。 */
+    /** 持久化吸附边缘与主按钮（面板顶边）垂直位置比例（y / 屏幕可用高度），旋转后按新高度等比还原。 */
     private fun saveToolbarPosition(screenWidth: Int, screenHeight: Int) {
         val context = appContextRef ?: return
         val params = toolbarParams ?: return

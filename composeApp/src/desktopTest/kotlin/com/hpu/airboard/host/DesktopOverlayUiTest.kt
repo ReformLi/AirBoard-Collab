@@ -1,6 +1,8 @@
 package com.hpu.airboard.host
 
 import com.hpu.airboard.DesktopOs
+import com.hpu.airboard.overlay.DesktopOverlayToolbarView
+import com.hpu.airboard.overlay.DesktopToolbarAction
 import com.hpu.airboard.protocol.Tool
 import java.awt.Point
 import java.awt.Rectangle
@@ -215,112 +217,130 @@ class DesktopOverlayUiTest {
     @Test
     fun desktopToolbarClampKeepsPanelInsideScreen() {
         val screen = Rectangle(0, 0, 1707, 1067)
-        assertEquals(Point(0, 0), desktopOverlayToolbarClamp(-10, -10, screen, 68, 348))
-        assertEquals(Point(1639, 719), desktopOverlayToolbarClamp(1900, 900, screen, 68, 348))
-        assertEquals(Point(500, 300), desktopOverlayToolbarClamp(500, 300, screen, 68, 348))
+        assertEquals(Point(0, 0), desktopOverlayToolbarClamp(-10, -10, screen, 54, 294))
+        assertEquals(Point(1653, 773), desktopOverlayToolbarClamp(1900, 900, screen, 54, 294))
+        assertEquals(Point(500, 300), desktopOverlayToolbarClamp(500, 300, screen, 54, 294))
 
         // 副屏在主屏左侧（负原点）
         val leftScreen = Rectangle(-1920, 0, 1920, 1080)
-        assertEquals(Point(-1920, 732), desktopOverlayToolbarClamp(-3000, 2000, leftScreen, 68, 348))
-        assertEquals(Point(-68, 0), desktopOverlayToolbarClamp(0, -100, leftScreen, 68, 348))
+        assertEquals(Point(-1920, 786), desktopOverlayToolbarClamp(-3000, 2000, leftScreen, 54, 294))
+        assertEquals(Point(-54, 0), desktopOverlayToolbarClamp(0, -100, leftScreen, 54, 294))
 
         // 面板大于屏幕时贴左上角，不出现非法区间
         val tiny = Rectangle(0, 0, 40, 40)
-        assertEquals(Point(0, 0), desktopOverlayToolbarClamp(30, 30, tiny, 68, 348))
+        assertEquals(Point(0, 0), desktopOverlayToolbarClamp(30, 30, tiny, 54, 294))
     }
 
     @Test
-    fun desktopToolbarResizeKeepsBottomEdgeAndClamps() {
+    fun desktopToolbarResizeKeepsTopEdgeAndClamps() {
         val screen = Rectangle(0, 0, 1707, 1067)
-        // 折叠态（高 60）在右下角，底边 995；展开向上生长到底边不变
-        val collapsed = Rectangle(1627, 935, 68, 60)
-        val expanded = desktopOverlayToolbarResizeBounds(collapsed, 68, 348, screen)
-        assertEquals(Rectangle(1627, 647, 68, 348), expanded)
-        // 再折叠回到原位置（底边保持）
-        val collapsedAgain = desktopOverlayToolbarResizeBounds(expanded, 68, 60, screen)
-        assertEquals(collapsed, collapsedAgain)
+        // 组 7：以主按钮（面板顶边）为锚点——折叠态在屏幕中部，展开向下生长、顶边不变
+        val collapsed = Rectangle(1627, 400, 54, 48)
+        val expanded = desktopOverlayToolbarResizeBounds(collapsed, 54, 294, screen)
+        assertEquals(Rectangle(1627, 400, 54, 294), expanded)
+        // 再折叠回到原位置（顶边保持）
+        assertEquals(collapsed, desktopOverlayToolbarResizeBounds(expanded, 54, 48, screen))
 
-        // 底边超出屏幕时夹回屏内；x 同样约束
-        val overflow = Rectangle(1650, 1040, 68, 60)
-        val resized = desktopOverlayToolbarResizeBounds(overflow, 68, 348, screen)
-        assertEquals(1639, resized.x)
-        assertEquals(719, resized.y)
-        assertEquals(348, resized.height)
+        // 下方空间不足：展开时整体上移到恰好贴底（y = 1067 - 294 = 773）；折叠后保持新顶边，不跳回 900
+        val nearBottom = Rectangle(1627, 900, 54, 48)
+        val shifted = desktopOverlayToolbarResizeBounds(nearBottom, 54, 294, screen)
+        assertEquals(Rectangle(1627, 773, 54, 294), shifted)
+        assertEquals(Rectangle(1627, 773, 54, 48), desktopOverlayToolbarResizeBounds(shifted, 54, 48, screen))
 
-        // 副屏负原点
+        // x 越界同样夹回屏内
+        val overflow = Rectangle(1700, 1040, 54, 48)
+        val resized = desktopOverlayToolbarResizeBounds(overflow, 54, 294, screen)
+        assertEquals(1653, resized.x)
+        assertEquals(773, resized.y)
+        assertEquals(294, resized.height)
+
+        // 副屏负原点：顶边 900 展开 294 会超出屏底 1080 → 上移到 1080 - 294 = 786，x 不动
         val leftScreen = Rectangle(-1920, 0, 1920, 1080)
-        val onLeft = Rectangle(-80, 900, 68, 60)
-        val grown = desktopOverlayToolbarResizeBounds(onLeft, 68, 348, leftScreen)
-        assertEquals(-80 + 68 - 68, grown.x)
-        assertEquals(960 - 348, grown.y)
+        val onLeft = Rectangle(-80, 900, 54, 48)
+        val grown = desktopOverlayToolbarResizeBounds(onLeft, 54, 294, leftScreen)
+        assertEquals(-80, grown.x)
+        assertEquals(1080 - 294, grown.y)
     }
 
     @Test
     fun desktopToolbarAnchorRatioRoundTripsAndStableAcrossExpandCollapse() {
         val screen = Rectangle(0, 0, 1707, 1067)
-        // 可用区 x: 0..1639（span 1639），底边 y: 0..1067
-        assertEquals(0 to 0, desktopOverlayToolbarAnchorRatio(screen, 0, 0, 68))
-        assertEquals(1000 to 1000, desktopOverlayToolbarAnchorRatio(screen, 1639, 1067, 68))
+        // 可用区 x: 0..1653（span 1653），顶边 y: 0..1067
+        assertEquals(0 to 0, desktopOverlayToolbarAnchorRatio(screen, 0, 0, 54))
+        assertEquals(1000 to 1000, desktopOverlayToolbarAnchorRatio(screen, 1653, 1067, 54))
         assertEquals(
-            Rectangle(1639, 719, 68, 348),
-            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 68, 348, 1000, 1000),
+            Rectangle(1653, 773, 54, 294),
+            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 54, 294, 1000, 1000),
         )
         assertEquals(
-            Rectangle(0, 0, 68, 60),
-            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 68, 60, 0, 0),
+            Rectangle(0, 0, 54, 48),
+            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 54, 48, 0, 0),
         )
 
-        // 底边锚点：折叠（高 60）与展开（高 348）在相同底边下比例相同，会话结束时展开态不会导致下次折叠位置漂移
-        val collapsed = Rectangle(1627, 935, 68, 60)
-        assertEquals(995, collapsed.y + collapsed.height)
-        val expanded = desktopOverlayToolbarResizeBounds(collapsed, 68, 348, screen)
-        assertEquals(collapsed.y + collapsed.height, expanded.y + expanded.height)
-        val collapsedRatio = desktopOverlayToolbarAnchorRatio(screen, collapsed.x, collapsed.y + collapsed.height, 68)
-        val expandedRatio = desktopOverlayToolbarAnchorRatio(screen, expanded.x, expanded.y + expanded.height, 68)
+        // 顶边锚点：折叠（高 48）与展开（高 294）在相同顶边下比例相同，会话结束时展开态不会导致下次折叠位置漂移
+        val collapsed = Rectangle(1627, 600, 54, 48)
+        val expanded = desktopOverlayToolbarResizeBounds(collapsed, 54, 294, screen)
+        assertEquals(collapsed.y, expanded.y)
+        val collapsedRatio = desktopOverlayToolbarAnchorRatio(screen, collapsed.x, collapsed.y, 54)
+        val expandedRatio = desktopOverlayToolbarAnchorRatio(screen, expanded.x, expanded.y, 54)
         assertEquals(collapsedRatio, expandedRatio)
         val restoredCollapsed = desktopOverlayToolbarBoundsFromAnchorRatio(
-            screen, 68, 60, collapsedRatio.first, collapsedRatio.second,
+            screen, 54, 48, collapsedRatio.first, collapsedRatio.second,
         )
         val restoredExpanded = desktopOverlayToolbarBoundsFromAnchorRatio(
-            screen, 68, 348, collapsedRatio.first, collapsedRatio.second,
+            screen, 54, 294, collapsedRatio.first, collapsedRatio.second,
         )
         assertTrue(abs(restoredCollapsed.x - collapsed.x) <= 2, "x=$restoredCollapsed")
-        assertTrue(
-            abs(restoredExpanded.y + restoredExpanded.height - (collapsed.y + collapsed.height)) <= 2,
-            "bottom=$restoredExpanded",
-        )
+        assertTrue(abs(restoredExpanded.y - collapsed.y) <= 2, "top=$restoredExpanded")
 
-        // 任意位置：比例往返误差不超过 2px（含 x 与底边）
-        val (rx, rb) = desktopOverlayToolbarAnchorRatio(screen, 500, 800, 68)
-        val restored = desktopOverlayToolbarBoundsFromAnchorRatio(screen, 68, 348, rx, rb)
+        // 任意位置：比例往返误差不超过 2px（含 x 与顶边）
+        val (rx, rt) = desktopOverlayToolbarAnchorRatio(screen, 500, 600, 54)
+        val restored = desktopOverlayToolbarBoundsFromAnchorRatio(screen, 54, 294, rx, rt)
         assertTrue(abs(restored.x - 500) <= 2, "x=$restored")
-        assertTrue(abs(restored.y + restored.height - 800) <= 2, "bottom=$restored")
+        assertTrue(abs(restored.y - 600) <= 2, "top=$restored")
 
-        // 负原点屏幕（副屏在主屏左侧）：右边缘 x = -1920 + 1920 - 68 = -68，底边 = 1080
+        // 负原点屏幕（副屏在主屏左侧）：右边缘 x = -1920 + 1920 - 54 = -54，顶边 1080 → 夹到 1080 - 294 = 786
         val leftScreen = Rectangle(-1920, 0, 1920, 1080)
-        val rightEdge = desktopOverlayToolbarAnchorRatio(leftScreen, -68, 1080, 68)
+        val rightEdge = desktopOverlayToolbarAnchorRatio(leftScreen, -54, 1080, 54)
         assertEquals(1000 to 1000, rightEdge)
         assertEquals(
-            Rectangle(-68, 1080 - 348, 68, 348),
-            desktopOverlayToolbarBoundsFromAnchorRatio(leftScreen, 68, 348, 1000, 1000),
+            Rectangle(-54, 1080 - 294, 54, 294),
+            desktopOverlayToolbarBoundsFromAnchorRatio(leftScreen, 54, 294, 1000, 1000),
         )
 
         // 越界千分比夹取到 0..1000
         assertEquals(
-            Rectangle(1639, 719, 68, 348),
-            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 68, 348, 5000, 9999),
+            Rectangle(1653, 773, 54, 294),
+            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 54, 294, 5000, 9999),
         )
         assertEquals(
-            Rectangle(0, 0, 68, 60),
-            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 68, 60, -50, -50),
+            Rectangle(0, 0, 54, 48),
+            desktopOverlayToolbarBoundsFromAnchorRatio(screen, 54, 48, -50, -50),
         )
 
         // 屏幕比工具栏还小：贴屏幕左上角（不崩溃、不产生负尺寸）
         val tiny = Rectangle(0, 0, 40, 40)
         assertEquals(
-            Rectangle(0, 0, 68, 348),
-            desktopOverlayToolbarBoundsFromAnchorRatio(tiny, 68, 348, 500, 500),
+            Rectangle(0, 0, 54, 294),
+            desktopOverlayToolbarBoundsFromAnchorRatio(tiny, 54, 294, 500, 500),
         )
+    }
+
+    @Test
+    fun desktopToolbarGeometryMatchesCompactAndroidSpec() {
+        // 组 7：PC 工具栏尺寸与 Android 2.6 一致（54×48 / 54×294、按钮 44×38、间距 3、内边距 5、圆角 12 / 8）
+        assertEquals(54, DesktopOverlayToolbarView.PANEL_WIDTH)
+        assertEquals(48, DesktopOverlayToolbarView.COLLAPSED_HEIGHT)
+        assertEquals(294, DesktopOverlayToolbarView.PANEL_HEIGHT)
+        assertEquals(44, DesktopOverlayToolbarView.BUTTON_WIDTH)
+        assertEquals(38, DesktopOverlayToolbarView.BUTTON_HEIGHT)
+        assertEquals(3, DesktopOverlayToolbarView.GAP)
+        assertEquals(5, DesktopOverlayToolbarView.PADDING)
+        assertEquals(12, DesktopOverlayToolbarView.PANEL_RADIUS)
+        assertEquals(8, DesktopOverlayToolbarView.BUTTON_RADIUS)
+        // 索引 0 固定为主按钮（TOGGLE_PANEL），拖动仅允许从该按钮触发
+        assertEquals(7, DesktopOverlayToolbarView.ACTIONS.size)
+        assertEquals(DesktopToolbarAction.TOGGLE_PANEL, DesktopOverlayToolbarView.ACTIONS.first())
     }
 
     @Test
@@ -332,12 +352,12 @@ class DesktopOverlayUiTest {
 
     @Test
     fun verticalToolbarSizeScalesWithScreenFactor() {
-        // 竖排基准：折叠 68×60、展开 68×348
-        assertEquals(DesktopOverlayToolbarSize(68, 60), desktopOverlayToolbarSize(68, 60, 1f))
-        assertEquals(DesktopOverlayToolbarSize(102, 90), desktopOverlayToolbarSize(68, 60, 1.5f))
-        assertEquals(DesktopOverlayToolbarSize(68, 348), desktopOverlayToolbarSize(68, 348, 1f))
-        assertEquals(DesktopOverlayToolbarSize(102, 522), desktopOverlayToolbarSize(68, 348, 1.5f))
-        // 默认面积约束按展开态竖排基准（68×348）计算，小屏也不会被缩到 1.0 以下
+        // 竖排紧凑基准（组 7 与 Android 一致）：折叠 54×48、展开 54×294
+        assertEquals(DesktopOverlayToolbarSize(54, 48), desktopOverlayToolbarSize(54, 48, 1f))
+        assertEquals(DesktopOverlayToolbarSize(81, 72), desktopOverlayToolbarSize(54, 48, 1.5f))
+        assertEquals(DesktopOverlayToolbarSize(54, 294), desktopOverlayToolbarSize(54, 294, 1f))
+        assertEquals(DesktopOverlayToolbarSize(81, 441), desktopOverlayToolbarSize(54, 294, 1.5f))
+        // 默认面积约束按展开态竖排基准（54×294）计算，小屏也不会被缩到 1.0 以下
         assertEquals(1.5f, desktopOverlayToolbarScale(1.5f, Rectangle(0, 0, 1920, 1080)))
         assertEquals(1.5f, desktopOverlayToolbarScale(2f, Rectangle(0, 0, 1920, 1080)))
     }

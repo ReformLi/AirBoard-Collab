@@ -144,3 +144,73 @@
 - 质量门禁：140 项单测 0 失败、协议回归 14 项全通过、`assembleDebug` 成功；
 - 本组零代码改动、零协议改动、零新增依赖；无阻塞性缺陷；
 - 待确认项：以上 5 条目视确认点；PC hover 二级子框与 tooltip 视觉统一为可选 TODO，不阻塞收尾。
+
+---
+
+## 8. 组 6 后续修订（2026-12-20，验收后真机反馈）
+
+> 用户真机目视后提出 4 项 Android 悬浮框调整，本组仅改 Android 实现（PC 工具栏不变），并同步 `UI_DESIGN.md` 2.6 与 `DEVICE_TEST_CHECKLIST.md` 8.3 / 10。
+
+| 调整项 | 实现 |
+| --- | --- |
+| 手机端整体缩小 | 面板宽 68→**54dp**；折叠高 60→**48dp**；展开高 348→**294dp**；按钮 52×44→**44×38dp**；间距 4→**3dp**；内边距 8→**5dp**；面板圆角 14→**12dp**、按钮圆角 10→**8dp**；图标保持 24×24；`OverlayToolbarView` 常量 |
+| 向下展开 / 向上折叠，主按钮不动 | 改为顶边（主按钮所在边）锚点：`overlayToolbarYKeepingTop(anchorY, panelHeight, screenHeight)`，展开向下生长、折叠向上收回；仅展开后下方空间不足时上移到恰好放得下，此后以新顶边为准，折叠不跳回；水平保持吸附边缘 |
+| 仅主按钮可拖动 | 触摸判定按 `pressedButton === mainButton` 区分：只有主按钮按下后移动 > 8dp 触发拖动；其他按钮/面板空白移动仅取消点击，不移动工具栏 |
+| 去掉长按拖动 | 主按钮按住移动即进入拖动（无需 500ms），主按钮不再有长按 tooltip；其他按钮保留长按 500ms tooltip（不参与拖动） |
+
+- **真机验证**（Huawei 1080×2160 / density 480 / Android 9，`adb` 实机操作）：
+  - 折叠态 54×48dp、展开态 54×294dp 向下展开且主按钮 y 不变（`screenshots/group6/01`→`02`）；
+  - 主按钮按住直接拖动并吸附左边缘（`03`）、左侧展开仍向下且顶边不变（`04`）；
+  - 非主按钮（画笔）拖动 800ms → 面板原位不动、不改选中（与 `04` 截屏逐像素一致）；
+  - 拖到底部后展开上移到 `y = 屏高 − 展开高`（`05`→`06`），折叠后保持新顶边不跳回（`07`）。
+- **自动化验证**：`desktopTest --rerun-tasks --offline` **141 项全通过**（新增 `FloatingOverlayUiTest.androidToolbarExpandsDownwardAndShiftsOnlyWhenBottomSpaceInsufficient`）；`AIRBOARD_RUN_REGRESSION=1` 全量重跑 141 项全通过、回归 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`；`assembleDebug --offline` 成功；设备 `logcat` 无 `FATAL EXCEPTION` / 窗口异常。
+- **截图**：`docs/screenshots/group6/01`–`07`（真机 PNG）。
+- 组 5 的截图（group2–group5）为组 6 前历史快照，旧尺寸以本组 `group6` 为准。
+
+---
+
+## 9. 组 7 后续修订（2026-12-20，PC 端跟随 Android 组 6 调整）
+
+> 用户要求“PC 端也这样整”。本组仅改 PC（Desktop）实现：`DesktopOverlayToolbarView`、`DesktopOverlayUi`、`DesktopOverlayToolbarPositionStore`、`DesktopFloatingOverlay` 与 `DesktopOverlayUiTest`，并同步 `UI_DESIGN.md` 2.7 / 1.5.5 / 组件清单与 `DEVICE_TEST_CHECKLIST.md` 第 11 节。Android、commonMain、协议、浏览器与依赖均未触碰。
+
+| 调整项 | 实现 |
+| --- | --- |
+| PC 工具栏紧凑化（与 Android 2.6 同尺寸） | 面板宽 68→**54** 逻辑像素；折叠高 60→**48**；展开高 348→**294**；按钮 52×44→**44×38**；间距 4→**3**；内边距 8→**5**；面板圆角 14→**12**、按钮圆角 10→**8**；图标保持 24×24；仍按屏幕缩放因子放大（上限 1.5、展开面积 ≤30%），1.5x 屏下实际为 81×72 / 81×441 逻辑像素；`DesktopOverlayUi` 基准尺寸同步为 54×294 |
+| 向下展开 / 向上折叠，主按钮不动 | `desktopOverlayToolbarResizeBounds` 改为保持**顶边（主按钮所在边）**与左缘：展开向下生长、折叠向上收回；下方空间不足时由 `desktopOverlayToolbarClamp` 上移到 `y = 屏底 − 展开高`，此后以新顶边为准（折叠不跳回旧位置） |
+| 仅主按钮可拖动 | `DesktopOverlayToolbarView` 拖动候选在按下瞬间按落点按钮判定（`pressedIndex == 0` 即 `TOGGLE_PANEL`）：按住主按钮移动 > 8 逻辑像素 × scale 即拖动（PC 原本无长按门槛）；非主按钮 / 面板空白区移动超过阈值只取消本次点击，不移动工具栏、不改选中态 |
+| 位置持久化改为顶边锚点 | `DesktopOverlayToolbarPositionStore` 改用 `toolbar_top_permille`（顶边 ÷ 屏高千分比）；`desktopOverlayToolbarAnchorRatio` / `BoundsFromAnchorRatio` 改以顶边换算；保存时自动移除旧键 `toolbar_bottom_permille`（旧值不再读取，升级后首次开启回落默认右下位置） |
+| 保持不变 | 不吸附、无设置弹框（颜色 #FF3B30 / 线宽 4 / 透明度 90%）、清空末尾 + 二次确认弹框（340×140 遮罩 0.82）、悬停 450ms 自绘气泡 tooltip、Esc 契约、图标与视觉令牌 |
+
+- **PC 实机验证**（Windows 2560×1600 / 缩放 1.5，`python` 截屏 + 鼠标注入，真实 `:composeApp:run`）：
+  - 默认折叠态位于右下角 54×48 逻辑像素（物理 121×108，`screenshots/group7/01`）；
+  - 中部展开：面板顶边物理 y 保持 442 不动、向下生长到 7 个按钮全显（`03`→`04`）；
+  - 按住主按钮直接拖动到屏幕中部（无需长按），松手停在落点不吸附（`03`）；
+  - 在“画笔”按钮上按住拖动 → 与拖动前工具栏区域逐像素比对仅 1px 边缘杂点，面板未移动、选中态不变（`04`→`05`）；
+  - 拖到底部后展开 → 面板上移到贴底（顶边物理 939 = 1600 − 661.5），折叠后保持新顶边不跳回（`06`→`07`→`08`）；
+  - 悬停“矩形”450ms → 面板左侧显示自绘气泡“矩形”（`09`）；
+  - 清空 → 全屏遮罩 + 居中确认卡片（340×140 逻辑像素，`10`）；确认清空后预览回到 0 笔；
+  - 关闭置顶批注层再开启 → 工具栏恢复到关闭前位置（顶边 939 物理，`11`）。
+- **自动化验证**：`desktopTest --rerun-tasks --offline` **142 项全通过**（`DesktopOverlayUiTest` 20 项：重写 resize / anchor 用例为顶边语义，新增 `desktopToolbarGeometryMatchesCompactAndroidSpec`）；`AIRBOARD_RUN_REGRESSION=1` 全量重跑 142 项全通过、回归 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`；`assembleDebug --offline` 成功。
+- **截图**：`docs/screenshots/group7/01`–`11`（PC 实机 PNG + 局部裁剪）；组 4 的 PC 截图（`group4/01`–`25`）为组 7 前历史快照，PC 旧尺寸以本组 `group7` 为准。
+
+## 10. 组 8 后续修订（2026-12-20，Android 设置弹框增加右上角关闭叉号）
+
+- **反馈与根因**：设置弹框此前仅支持“点遮罩”与系统返回键关闭，缺少显式可见的关闭入口；真机上遮罩点击不易被察觉/触达，用户需要类似广告右上角“×”的主动关闭按钮。
+- **改动**（仅 `OverlaySettingsDialog.kt` + 文档，不动工具栏、PC、协议、依赖）：
+  - 卡片容器由 `LinearLayout` 改为 `FrameLayout`，在两个内容视图（设置 / 清空确认）之上常驻右上角圆形“×”：30×30dp、距上/右各 8dp、半透明 `border` 圆底 `0x4D2A2F3A` + 1px `0x33FFFFFF` 描边、`text` 白色 1.8dp 圆头交叉线、按下底 `0x802A2F3A`、`contentDescription="关闭设置"`；点击直接 `dismiss()`（确认视图点 × **不执行清空**）。
+  - 清空确认文案右侧留 28dp 避让，窄屏不与右上角 × 重叠；保留原遮罩点击与返回键关闭、点卡片空白不关闭。
+  - 同步更新 `UI_DESIGN.md` 2.9 / 5.1、`DEVICE_TEST_CHECKLIST.md` 8.3。
+- **Android 真机验证**（华为 1080×2160 / density 480 / Android 9）：
+  - 打开设置弹框 → 右上角圆形 × 清晰可见、与标题和色板无遮挡（`screenshots/group8/01`、`01_crop_close_x`）；
+  - 点“×” → 弹框立即关闭、工具栏恢复可交互（`02`）；
+  - 进入清空确认视图 → “×”仍常驻、文案不重叠（`03`）；点“×” → 仅关闭弹框、未执行清空（`04`）；
+  - `logcat` 无 `FATAL EXCEPTION`。
+- **自动化验证**：`assembleDebug --offline` 成功；`desktopTest --rerun-tasks --offline` 142 项全通过；`AIRBOARD_RUN_REGRESSION=1` 全量 142 项全通过、回归 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`。
+
+## 11. 组 9 后续修订（2026-12-20，Android 编辑态主按钮图标与配色）
+
+- **反馈**：编辑模式下主悬浮按钮（展开态）眼睛图标 + 实心 `accent` 底过于突兀；改用已有资源 `composeApp/src/main/res/drawable/ic_overlay_main.xml`（24×24、1.8 描边、圆头圆角三横线），配色改为与普通可点击按钮一致。
+- **改动**（仅 Android `OverlayToolbarView.kt` + 注释 + 文档，PC 未动）：
+  - `render()`：展开态（`isDrawing`）主按钮图标 `ic_overlay_eye` → `ic_overlay_main`，底色实心 `accent` → `COLOR_BUTTON`（`#1F232C`），图标色 `onAccent` → `COLOR_TEXT`（`#F5F7FA`）；折叠态保持铅笔 + `#1F232C` 底 + `accent` 图标；移除不再使用的 `COLOR_ON_ACCENT` 常量；点击行为与 tooltip 文案（编辑/观看）不变。
+  - 同步 `UI_DESIGN.md` 1.5.5 / 2.6 / 2.7 差异表 / 组件清单、`DEVICE_TEST_CHECKLIST.md` 8.3 与第 10 节；2.7 差异表明确标注 PC 仍为 `EYE` + 实心 `accent`（待用户确认是否同步）。
+- **Android 真机验证**（华为 1080×2160 / density 480 / Android 9）：折叠态橙色铅笔（`screenshots/group9/01`）；点主按钮展开后为白色三横线 + 普通深灰按钮底，与其余按钮一致、无突兀橙色块（`02`、`02_crop`）；再次点主按钮折叠回铅笔（`03`）；`logcat` 无 `FATAL EXCEPTION`。

@@ -17,21 +17,23 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * 悬浮批注层工具栏（组 2-C/2-D：竖排形态 + 主按钮整合 + 矢量图标 + 拖动吸附 + tooltip）。
+ * 悬浮批注层工具栏（组 2-C/2-D 竖排形态 + 主按钮整合 + 矢量图标；组 6 紧凑化 + 仅主按钮拖动）。
  *
  * 竖排布局（自上而下）：主按钮（折叠/展开 + 编辑/非编辑整合）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 设置；
- * 折叠态默认只显示主按钮（约 60dp 高），展开态显示全部 7 个按钮（宽 68dp、高约 348dp）。
- * 按钮尺寸 52×44dp（触摸目标满足 44dp 下限），面板内边距 8dp、按钮间距 4dp、圆角 14dp、1px #2A2F3A 描边、
- * 面板底色 #0E1014 90%；按钮圆角 10dp、默认 #1F232C；选中态 accentSoft 底 + accent 图标；
- * 主按钮折叠态（编辑入口）：铅笔图标 #FF6B35 于 surfaceRaised 底；展开态（编辑中）：眼睛图标 onAccent 于实心 accent 底。
+ * 折叠态默认只显示主按钮（宽 54dp、高 48dp），展开态显示全部 7 个按钮（宽 54dp、高 294dp）。
+ * 按钮尺寸 44×38dp、面板内边距 5dp、按钮间距 3dp、圆角 12dp、1px #2A2F3A 描边、面板底色 #0E1014 90%；
+ * 按钮圆角 8dp、默认 #1F232C；选中态 accentSoft 底 + accent 图标；
+ * 主按钮折叠态（编辑入口）：铅笔图标 #FF6B35 于 surfaceRaised 底；展开态（编辑中）：`ic_overlay_main` 三横线图标 #F5F7FA 于普通按钮底（与其他可点击按钮同色，不用实心 accent）。
  * 图标均为 `res/drawable/ic_overlay_*.xml` 矢量图（24×24 viewport、1.8 描边、圆头圆角、白色描边后着色），
- * 不引入图标库；不再包含线宽与“清空”按钮（清空移至组 3 设置弹框）。
+ * 不引入图标库；不包含线宽与“清空”按钮（清空在组 3 设置弹框）。
  *
- * 手势语义：
- * - 短按 < 500ms：触发对应按钮动作；
- * - 按下后移动超过 8dp（未满 500ms）：取消点击，不触发任何动作；
- * - 长按 ≥ 500ms 不移动：显示 tooltip（系统 Toast 短时，文案反映当前状态：编辑/观看/工具名/撤销/设置），不触发点击；
- * - 长按 ≥ 500ms 后移动 > 8dp：进入拖动（宿主窗口跟随手指并吸附左右边缘），隐藏 tooltip。
+ * 手势语义（组 6 调整）：
+ * - 主按钮：只有“点击”与“按住拖动”两个功能——按下后移动超过 8dp 立即进入拖动（无需长按），
+ *   宿主窗口跟随手指并在松手后吸附左右边缘；位移 ≤ 8dp 松手视为点击（切换展开/折叠 + 编辑/观看）；
+ *   主按钮不显示长按 tooltip。
+ * - 其余按钮：短按触发对应动作；按下后移动超过 8dp 取消点击；长按 ≥ 500ms 不移动显示 tooltip
+ *   （系统 Toast 短时），不触发点击；非主按钮不触发拖动。
+ * - 面板空白处（内边距 / 按钮间距）不触发任何动作与拖动。
  *
  * 注意：工具栏位于独立悬浮窗口，方案 A 下会被采集进 `/frame.jpg`（已知副作用）。
  */
@@ -55,8 +57,6 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     private val undoButton: ImageView
     private val settingsButton: ImageView
 
-    /** 面板当前是否展开（用于 tooltip 文案：主按钮折叠态“编辑”/展开态“观看”）。 */
-    private var panelExpanded: Boolean = false
     private var canUndo: Boolean = false
 
     // 手势状态
@@ -71,8 +71,10 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
 
     private val dragThresholdPx: Float = dp(DRAG_THRESHOLD_DP).toFloat()
 
+    /** 长按 tooltip（仅非主按钮）：500ms 未移动时显示当前按钮文案。 */
     private val longPressRunnable = Runnable {
         if (!pointerDown || clickCancelled || dragging) return@Runnable
+        if (pressedButton === mainButton) return@Runnable
         longPressTriggered = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         showTooltipFor(pressedButton)
@@ -111,18 +113,18 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
 
     /** 渲染图标、高亮与可见性；展开/折叠同步切换主按钮图标与子按钮可见性（主线程调用）。 */
     fun render(state: FloatingOverlayDrawState) {
-        panelExpanded = state.panelExpanded
         canUndo = state.canUndo
 
-        // 主按钮：折叠态（非编辑）铅笔 → 点击编辑；展开态（编辑）眼睛 → 点击观看
+        // 主按钮：折叠态（非编辑）铅笔 → 点击编辑；展开态（编辑）三横线 ic_overlay_main → 点击观看
+        // 编辑态与普通可点击按钮同色（surfaceRaised 底 + text 图标），不用实心 accent 以免突兀
         mainButton.setImageResource(
-            if (state.isDrawing) R.drawable.ic_overlay_eye else R.drawable.ic_overlay_pencil,
+            if (state.isDrawing) R.drawable.ic_overlay_main else R.drawable.ic_overlay_pencil,
         )
         mainButton.contentDescription = if (state.isDrawing) "观看" else "编辑"
         applyButtonStyle(
             mainButton,
-            background = if (state.isDrawing) COLOR_ACCENT else COLOR_BUTTON,
-            tintColor = if (state.isDrawing) COLOR_ON_ACCENT else COLOR_ACCENT,
+            background = COLOR_BUTTON,
+            tintColor = if (state.isDrawing) COLOR_TEXT else COLOR_ACCENT,
         )
 
         for ((tool, button) in toolButtons) {
@@ -150,7 +152,7 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     }
 
     // ------------------------------------------------------------------------
-    // 触摸手势：点击 / 长按 tooltip / 拖动
+    // 触摸手势：点击（全部按钮）/ 按住直接拖动（仅主按钮）/ 长按 tooltip（仅非主按钮）
     // ------------------------------------------------------------------------
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -165,7 +167,10 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
                 longPressTriggered = false
                 clickCancelled = false
                 dragging = false
-                postDelayed(longPressRunnable, LONG_PRESS_MS)
+                // 主按钮只有点击与按住拖动：不排期长按 tooltip
+                if (pressedButton != null && pressedButton !== mainButton) {
+                    postDelayed(longPressRunnable, TOOLTIP_LONG_PRESS_MS)
+                }
                 return true
             }
 
@@ -174,19 +179,21 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 val moved = hypot(dx.toDouble(), dy.toDouble()) > dragThresholdPx
-                if (moved && !longPressTriggered && !dragging && !clickCancelled) {
-                    // 未满 500ms 就移动超过阈值：取消点击与长按（不触发任何动作）
+                if (pressedButton === mainButton) {
+                    // 主按钮：移动超过阈值立即进入拖动（无需长按），此后不再触发点击
+                    if (moved && !dragging) {
+                        dragging = true
+                        clickCancelled = true
+                        hideTooltip()
+                        listener?.onDragStart()
+                    }
+                    if (dragging) {
+                        listener?.onDragMove(dx, dy)
+                    }
+                } else if (moved && !longPressTriggered && !clickCancelled) {
+                    // 非主按钮：移动超过阈值取消点击与长按 tooltip，不触发任何动作（不可拖动）
                     removeCallbacks(longPressRunnable)
                     clickCancelled = true
-                }
-                if (longPressTriggered && !dragging && moved) {
-                    // 长按 500ms 后继续移动 > 8dp：进入拖动
-                    dragging = true
-                    hideTooltip()
-                    listener?.onDragStart()
-                }
-                if (dragging) {
-                    listener?.onDragMove(dx, dy)
                 }
                 return true
             }
@@ -260,7 +267,7 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     private fun isInsideButton(button: View, x: Float, y: Float): Boolean =
         x >= button.left && x <= button.right && y >= button.top && y <= button.bottom
 
-    /** 长按 500ms 无移动：显示 tooltip（系统 Toast 短时），文案反映当前状态。 */
+    /** 长按 500ms 无移动：显示 tooltip（系统 Toast 短时），文案为当前按钮名（仅非主按钮）。 */
     private fun showTooltipFor(button: ImageView?) {
         val label = tooltipLabelFor(button) ?: return
         tooltipToast?.cancel()
@@ -273,8 +280,7 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     }
 
     private fun tooltipLabelFor(button: ImageView?): String? = when {
-        button == null -> null
-        button === mainButton -> if (panelExpanded) "观看" else "编辑"
+        button == null || button === mainButton -> null
         button === undoButton -> "撤销"
         button === settingsButton -> "设置"
         else -> {
@@ -343,15 +349,16 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
     companion object {
         val TOOLS: List<Tool> = listOf(Tool.PEN, Tool.RECT, Tool.ARROW, Tool.ERASER)
 
-        const val BUTTON_WIDTH_DP: Int = 52
-        const val BUTTON_HEIGHT_DP: Int = 44
-        const val PADDING_DP: Int = 8
-        const val GAP_DP: Int = 4
-        const val PANEL_RADIUS_DP: Int = 14
-        const val BUTTON_RADIUS_DP: Int = 10
-        /** 长按判定阈值（毫秒）：≥500ms 进入长按（tooltip / 拖动前置）。 */
-        const val LONG_PRESS_MS: Long = 500L
-        /** 移动判定阈值（dp）：超过视为移动，取消点击 / 进入拖动。 */
+        /** 紧凑尺寸（组 6 缩小，原 52×44 / 内边距 8 / 间距 4）：面板宽 54dp、折叠高 48dp、展开高 7×38+6×3+5×2=294dp。 */
+        const val BUTTON_WIDTH_DP: Int = 44
+        const val BUTTON_HEIGHT_DP: Int = 38
+        const val PADDING_DP: Int = 5
+        const val GAP_DP: Int = 3
+        const val PANEL_RADIUS_DP: Int = 12
+        const val BUTTON_RADIUS_DP: Int = 8
+        /** 非主按钮长按显示 tooltip 的判定阈值（毫秒）；主按钮不参与长按。 */
+        const val TOOLTIP_LONG_PRESS_MS: Long = 500L
+        /** 移动判定阈值（dp）：主按钮超过即进入拖动；非主按钮超过取消点击 / tooltip。 */
         const val DRAG_THRESHOLD_DP: Int = 8
 
         /** 面板底色 #0E1014 + 90% alpha（0xE6）。 */
@@ -360,7 +367,6 @@ internal class OverlayToolbarView(context: Context) : LinearLayout(context) {
         private const val COLOR_BUTTON: Int = 0xFF1F232C.toInt()
         private const val COLOR_TEXT: Int = 0xFFF5F7FA.toInt()
         private const val COLOR_ACCENT: Int = 0xFFFF6B35.toInt()
-        private const val COLOR_ON_ACCENT: Int = 0xFF1A0F0A.toInt()
 
         /** accentSoft：rgba(255,107,53,0.14) ≈ 0x24 alpha。 */
         private const val COLOR_ACCENT_SOFT: Int = 0x24FF6B35

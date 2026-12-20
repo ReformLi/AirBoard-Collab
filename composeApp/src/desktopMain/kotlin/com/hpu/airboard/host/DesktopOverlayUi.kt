@@ -150,9 +150,9 @@ internal const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCALE: Float = 1.5f
 /** 工具栏面板占屏幕面积上限（裁决 Q10：不超过约 30%）。 */
 private const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCREEN_AREA_FRACTION: Double = 0.30
 
-/** 竖排工具栏展开态基准面板尺寸（未放大时的逻辑尺寸）：宽 68 = 内边距 16 + 按钮 52，高 348 = 按钮 7×44 + 间距 6×4 + 内边距 16。 */
-private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 68
-private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 348
+/** 竖排工具栏展开态基准面板尺寸（未放大时的逻辑尺寸，组 7 与 Android 2.6 一致）：宽 54 = 内边距 10 + 按钮 44，高 294 = 按钮 7×38 + 间距 6×3 + 内边距 10。 */
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 54
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 294
 
 /**
  * 计算工具栏生效缩放因子（裁决 Q10 / P6）：
@@ -273,8 +273,9 @@ internal fun desktopOverlayToolbarClamp(
 }
 
 /**
- * 折叠 / 展开导致尺寸变化时的窗口边界（纯函数）：保持底边（与 Android 一致，展开向上生长、折叠向下收回）
- * 与左边缘不变，并约束在当前屏幕可用区内。
+ * 折叠 / 展开导致尺寸变化时的窗口边界（纯函数，组 7 与 Android 2.6 对齐）：以面板**顶边**（主按钮所在边）
+ * 与左缘为锚点——展开向下生长、折叠向上收回，主按钮位置不动；仅当展开后下方空间不足时整体上移到
+ * 恰好放得下（`y = 屏底 − 新高度`），此后以新顶边为准（再次折叠不跳回旧位置）。结果始终约束在屏幕可用区内。
  */
 internal fun desktopOverlayToolbarResizeBounds(
     current: Rectangle,
@@ -284,22 +285,21 @@ internal fun desktopOverlayToolbarResizeBounds(
 ): Rectangle {
     val width = newWidth.coerceAtLeast(1)
     val height = newHeight.coerceAtLeast(1)
-    val bottom = current.y + current.height
-    val clamped = desktopOverlayToolbarClamp(current.x, bottom - height, screen, width, height)
+    val clamped = desktopOverlayToolbarClamp(current.x, current.y, screen, width, height)
     return Rectangle(clamped.x, clamped.y, width, height)
 }
 
 /**
- * 工具栏锚点（左边缘 x + 底边 y）在屏幕内的千分比（0..1000，纯函数），用于跨会话位置持久化。
+ * 工具栏锚点（左边缘 x + 顶边 y）在屏幕内的千分比（0..1000，纯函数），用于跨会话位置持久化。
  *
- * 锚点取底边而非顶边：折叠 / 展开保持底边不变（展开向上生长、折叠向下收回），
- * 因此无论会话结束时处于折叠态还是展开态，恢复出的面板底边位置都一致；
+ * 锚点取顶边（主按钮所在边）：折叠 / 展开保持顶边不变（展开向下生长、折叠向上收回），
+ * 与 Android 2.6 的主按钮锚点一致，因此无论会话结束时处于折叠态还是展开态，恢复出的面板顶边位置都一致；
  * x 按（屏幕宽 - 工具栏宽）归一化（竖排工具栏折叠 / 展开宽度相同）。
  */
 internal fun desktopOverlayToolbarAnchorRatio(
     screen: Rectangle,
     x: Int,
-    bottomY: Int,
+    topY: Int,
     toolbarWidth: Int,
 ): Pair<Int, Int> {
     val spanX = (screen.width - toolbarWidth).coerceAtLeast(1)
@@ -307,30 +307,30 @@ internal fun desktopOverlayToolbarAnchorRatio(
     val rx = ((x - screen.x).toDouble() / spanX * DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
         .roundToInt()
         .coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
-    val rb = ((bottomY - screen.y).toDouble() / height * DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    val rt = ((topY - screen.y).toDouble() / height * DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
         .roundToInt()
         .coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
-    return rx to rb
+    return rx to rt
 }
 
 /**
- * 千分比锚点（左边缘 x + 底边 y）→ 工具栏窗口边界（纯函数）：按当前屏幕（尺寸 / 原点可能变化）
- * 与工具栏当前尺寸换算，保持底边并约束在屏幕可用区内。非法千分比夹取到 0..1000。
+ * 千分比锚点（左边缘 x + 顶边 y）→ 工具栏窗口边界（纯函数）：按当前屏幕（尺寸 / 原点可能变化）
+ * 与工具栏当前尺寸换算，保持顶边并约束在屏幕可用区内。非法千分比夹取到 0..1000。
  */
 internal fun desktopOverlayToolbarBoundsFromAnchorRatio(
     screen: Rectangle,
     toolbarWidth: Int,
     toolbarHeight: Int,
     xPermille: Int,
-    bottomPermille: Int,
+    topPermille: Int,
 ): Rectangle {
     val width = toolbarWidth.coerceAtLeast(1)
     val height = toolbarHeight.coerceAtLeast(1)
     val spanX = (screen.width - width).coerceAtLeast(0)
     val rx = xPermille.coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
-    val rb = bottomPermille.coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    val rt = topPermille.coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
     val x = screen.x + (spanX.toDouble() * rx / DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE).roundToInt()
-    val bottom = screen.y + (screen.height.toDouble() * rb / DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE).roundToInt()
-    val clamped = desktopOverlayToolbarClamp(x, bottom - height, screen, width, height)
+    val top = screen.y + (screen.height.toDouble() * rt / DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE).roundToInt()
+    val clamped = desktopOverlayToolbarClamp(x, top, screen, width, height)
     return Rectangle(clamped.x, clamped.y, width, height)
 }

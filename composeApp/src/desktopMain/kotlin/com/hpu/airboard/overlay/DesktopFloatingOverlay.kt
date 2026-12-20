@@ -78,7 +78,9 @@ internal data class DesktopFloatingOverlayState(
  *   绘制模式（展开态）：背景 alpha=1（视觉仍全透明，但整窗命中 → 可全屏绘制）；
  * - 工具栏（组 4）：竖排形态（主按钮 → 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空），默认折叠只显示主按钮；
  *   状态复用 commonMain [FloatingOverlayDrawState]；主按钮同步切换折叠/展开与编辑/非编辑；
- *   长按拖动改为按下后移动超过 8 逻辑像素即拖动（不吸附），松手停当前位置并持久化（java.util.prefs）；
+ *   组 7 与 Android 2.6 对齐：紧凑尺寸（54 / 48 / 294）、以主按钮（面板顶边）为锚点向下展开 / 向上折叠
+ *   （下方空间不足时上移到恰好放得下，此后以新顶边为准），仅主按钮按住直接拖动（移动超过 8 逻辑像素、
+ *   无需长按、不吸附），松手停当前位置并持久化（java.util.prefs）；
  *   清空按钮点击后弹出轻量 AWT 二次确认弹框（遮罩 + 卡片），确认才调用 `submitLocalClear`；
  *   颜色固定 `STROKE_COLOR_UI_DEFAULT`（#FF3B30 红）、大小固定 4、面板 alpha 固定 90%（PC 设置入口后续提供）；
  * - 渲染：订阅 `AirBoardController.strokes`，按 [FloatingOverlayRefresh] 30fps 节流整层重绘；
@@ -280,7 +282,7 @@ internal object DesktopFloatingOverlay {
                 toolbarWidth = size.width,
                 toolbarHeight = size.height,
                 xPermille = storedPosition.first,
-                bottomPermille = storedPosition.second,
+                topPermille = storedPosition.second,
             )
         } else {
             val location = desktopOverlayToolbarLocation(bounds, size.width, size.height, scale)
@@ -440,21 +442,25 @@ internal object DesktopFloatingOverlay {
         }
     }
 
-    /** 持久化工具栏当前位置（左边缘 x + 底边 y 的千分比，按当前屏幕换算）；失败忽略。 */
+    /** 持久化工具栏当前位置（左边缘 x + 顶边 y 的千分比，按当前屏幕换算）；失败忽略。 */
     private fun saveToolbarPosition() {
         val window = toolbarWindow ?: return
         val screen = overlayScreenBounds ?: return
         val bounds = window.bounds ?: return
-        val (xPermille, bottomPermille) = desktopOverlayToolbarAnchorRatio(
+        val (xPermille, topPermille) = desktopOverlayToolbarAnchorRatio(
             screen = screen,
             x = bounds.x,
-            bottomY = bounds.y + bounds.height,
+            topY = bounds.y,
             toolbarWidth = bounds.width,
         )
-        DesktopOverlayToolbarPositionStore.save(xPermille, bottomPermille)
+        DesktopOverlayToolbarPositionStore.save(xPermille, topPermille)
     }
 
-    /** 保持底边不变地同步工具栏窗口尺寸（展开向上生长 / 折叠向下收回），约束屏幕内并持久化位置。 */
+    /**
+     * 保持顶边不变地同步工具栏窗口尺寸（组 7：展开向下生长 / 折叠向上收回，主按钮位置不动），约束屏幕内并持久化位置。
+     * 展开后下方空间不足时 [desktopOverlayToolbarResizeBounds] 会把面板上移到恰好放得下，
+     * 此后窗口顶边即新位置（再次折叠不再跳回旧位置）。
+     */
     private fun syncToolbarWindowBounds(toolbar: DesktopOverlayToolbarView, expanded: Boolean) {
         val window = toolbarWindow ?: return
         val screen = overlayScreenBounds ?: return
