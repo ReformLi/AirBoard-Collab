@@ -977,6 +977,7 @@
       const TOOLS = Object.freeze(['pen', 'rect', 'arrow', 'eraser']);
       const WIDTHS = Object.freeze([2, 4, 8]);
       const ACCENT = '#FF6B35';
+      const DEFAULT_STROKE_COLOR = ACCENT; // 与协议 Stroke.color 缺省（accent）一致
       const ARROW_SPREAD = Math.PI / 6; // 箭头翼与主线夹角 30°
       const MAX_DPR = 2; // 画板重绘上限，避免高 DPR 手机整屏重绘过重
 
@@ -1820,6 +1821,11 @@
         return result;
       }
 
+      function normalizeStrokeColor(raw) {
+        if (typeof raw !== 'string' || !/^#[0-9A-Fa-f]{6}$/.test(raw)) return DEFAULT_STROKE_COLOR;
+        return raw.toUpperCase();
+      }
+
       function sanitizeStroke(raw) {
         if (!raw || typeof raw !== 'object') return null;
         const strokeId = raw.strokeId;
@@ -1843,6 +1849,7 @@
             clientId,
             tool: raw.tool,
             lineWidth: raw.lineWidth,
+            color: normalizeStrokeColor(raw.color),
             points: [points[0], points[points.length - 1]],
             finished: raw.finished !== false,
           };
@@ -1852,6 +1859,7 @@
           clientId,
           tool: raw.tool,
           lineWidth: raw.lineWidth,
+          color: normalizeStrokeColor(raw.color),
           points,
           finished: raw.finished !== false,
         };
@@ -1933,6 +1941,7 @@
             clientId,
             tool: msg.tool,
             lineWidth: msg.lineWidth,
+            color: normalizeStrokeColor(msg.color),
             points: [point],
             finished: false,
           };
@@ -2250,7 +2259,7 @@
         const referenceWidth = stroke.lineWidth * (isEraser ? CONFIG.eraserWidthMultiplier : 1);
         const width = Math.max(1, referenceWidth * scale);
         boardCtx.lineWidth = width;
-        const color = isEraser ? '#000000' : ACCENT;
+        const color = isEraser ? '#000000' : normalizeStrokeColor(stroke.color);
         boardCtx.strokeStyle = color;
         boardCtx.fillStyle = color;
 
@@ -2437,6 +2446,7 @@
           clientId: myClientId,
           tool,
           lineWidth,
+          color: DEFAULT_STROKE_COLOR,
           points: [point],
           finished: false,
         };
@@ -2445,6 +2455,7 @@
           strokeId: stroke.strokeId,
           tool: stroke.tool,
           lineWidth: stroke.lineWidth,
+          color: stroke.color,
           point,
         });
         if (!started) {

@@ -42,7 +42,7 @@ import com.hpu.airboard.overlay.openOverlaySettings
  * 状态与文案完全由 commonMain 的 [floatingOverlayEntryUi] 计算，本文件只负责渲染与转发点击。
  * 版本支持（Phase 3-2 子批次 0 恢复）：Android 8.0（API 26，与 minSdk 一致）及以上均支持；
  * API 25 及以下（minSdk 26 后不可达）由 [floatingOverlayEntryUi] 返回“不支持”状态：不展示开启按钮。
- * 子批次 1 起悬浮层同时支持观看与本地触摸绘制（右下角独立工具栏切换“编辑 / 完成”）。
+ * 子批次 1 起悬浮层同时支持观看与本地触摸绘制（悬浮框主按钮切换“编辑（折叠）/ 观看（展开）”，组 2 竖排图标形态，组 3 增加设置弹框）。
  */
 @Composable
 actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {

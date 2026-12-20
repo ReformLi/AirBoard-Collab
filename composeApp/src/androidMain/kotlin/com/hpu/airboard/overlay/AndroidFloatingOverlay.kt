@@ -1,5 +1,8 @@
 package com.hpu.airboard.overlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -12,17 +15,23 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import com.hpu.airboard.core.AppConfig
 import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.host.AirBoardController
 import com.hpu.airboard.host.FLOATING_OVERLAY_UNSUPPORTED_MESSAGE
 import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.FloatingOverlayRefresh
+import com.hpu.airboard.host.FloatingOverlaySettings
 import com.hpu.airboard.host.FloatingOverlayWindowType
+import com.hpu.airboard.host.OverlayDockEdge
+import com.hpu.airboard.host.clampOverlayPanelPosition
 import com.hpu.airboard.host.floatingOverlayWindowFlags
 import com.hpu.airboard.host.floatingOverlayWindowType
 import com.hpu.airboard.host.hasFinishedStrokeFrom
 import com.hpu.airboard.host.isFloatingOverlaySupported
+import com.hpu.airboard.host.nearestOverlayDockEdge
+import com.hpu.airboard.host.overlayDockX
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
 import kotlinx.coroutines.CoroutineScope
@@ -64,10 +73,11 @@ data class FloatingOverlayState(
  * - 交互（模式切换，不重建窗口，仅 `updateViewLayout` 更新 `flags`）：
  *   - 观看模式：`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`，触摸穿透到底下的应用；
  *   - 绘制模式：保留 `FLAG_NOT_FOCUSABLE`（不抢焦点、不拦截返回/主页键），移除 `FLAG_NOT_TOUCHABLE` 拦截触摸；
- *   - 模式只能由用户点击工具栏“编辑 / 完成”显式切换，不自动切换；
- * - 工具栏（方案 T1-a）：独立小 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY`、`FLAG_NOT_FOCUSABLE |
+ *   - 模式只能由用户点击工具栏主按钮（折叠态“编辑”铅笔 / 展开态“观看”眼睛）显式切换，不自动切换；
+ * - 工具栏（方案 T1-a；组 2 重构）：独立小 `WindowManager` 窗口（`TYPE_APPLICATION_OVERLAY`、`FLAG_NOT_FOCUSABLE |
  *   FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED`），
- *   贴屏幕右下角（宽约 292dp、高约 108dp），在任何 App 上都能看到并点击；工具栏内容见 [OverlayToolbarView]；
+ *   竖排悬浮框默认折叠只显示主按钮（宽 68dp、高约 60dp），点击主按钮展开为编辑模式（7 个图标按钮）；
+ *   长按 500ms 后拖动，松手 200ms 吸附最近左 / 右边缘并持久化位置；工具栏内容见 [OverlayToolbarView]；
  * - 采集隔离（方案 A，已采用）：**不使用 `FLAG_SECURE`**。实测全屏 `FLAG_SECURE` 悬浮窗在 Android 9 真机与
  *   Android 15 模拟器上都会让 MediaProjection 采集整屏黑屏（`SurfaceFlinger: FB is protected`），
  *   因此接受悬浮层上的标注**以及工具栏**被采集进 `/frame.jpg`（浏览器端会出现与本地 canvas 重合的二次渲染）；
@@ -104,14 +114,23 @@ object AndroidFloatingOverlay {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var collectJob: Job? = null
 
-    // 工具栏窗口（方案 T1-a）
+    // 工具栏窗口（方案 T1-a；组 2-C：竖排可拖动吸附左右边缘）
     private var appContextRef: Context? = null
     private var toolbarView: OverlayToolbarView? = null
     private var toolbarParams: WindowManager.LayoutParams? = null
+    private var toolbarEdge: OverlayDockEdge = OverlayDockEdge.RIGHT
+    private var toolbarTopY: Int = 0
+    private var snapAnimator: ValueAnimator? = null
+    private var dragStartX: Int = 0
+    private var dragStartY: Int = 0
 
     // 本地绘制
     private var controllerRef: AirBoardController? = null
     private var drawState: FloatingOverlayDrawState = FloatingOverlayDrawState()
+
+    // 设置（组 3：颜色 / 线宽 / 工具栏透明度，持久化于 airboard_overlay_settings）
+    private var settings: FloatingOverlaySettings = FloatingOverlaySettings()
+    private var settingsDialog: OverlaySettingsDialog? = null
 
     /** 悬浮层窗口当前是否已附加（供服务/调试判断）。 */
     val isAttached: Boolean get() = overlayView != null
@@ -123,16 +142,13 @@ object AndroidFloatingOverlay {
     val isSupported: Boolean get() = isFloatingOverlaySupported(Build.VERSION.SDK_INT)
 
     private val toolbarListener = object : OverlayToolbarView.Listener {
-        override fun onToggleMode() {
+        override fun onMainClick() {
+            // 折叠 ↔ 展开，同时 非编辑 ↔ 编辑（状态机保证同步）
             setDrawingMode(!drawState.isDrawing)
         }
 
         override fun onSelectTool(tool: Tool) {
             updateDrawState(drawState.selectTool(tool))
-        }
-
-        override fun onSelectLineWidth(lineWidth: Int) {
-            updateDrawState(drawState.selectLineWidth(lineWidth))
         }
 
         override fun onUndo() {
@@ -142,17 +158,43 @@ object AndroidFloatingOverlay {
             controllerRef?.submitLocalUndo()
         }
 
-        override fun onClear() {
-            // 与浏览器 clear_all 语义一致：结束当前手势后清空全部标注
-            overlayView?.finishActiveGesture()
+        override fun onSettings() {
+            openSettingsDialog()
+        }
+
+        override fun onDragStart() {
+            beginToolbarDrag()
+        }
+
+        override fun onDragMove(deltaX: Float, deltaY: Float) {
+            moveToolbarBy(deltaX, deltaY)
+        }
+
+        override fun onDragEnd() {
+            endToolbarDrag()
+        }
+    }
+
+    /** 设置弹框回调：变更即时应用（颜色/大小影响新笔画，透明度实时作用于工具栏面板），清空走控制器。 */
+    private val settingsDialogListener = object : OverlaySettingsDialog.Listener {
+        override fun onSettingsChanged(settings: FloatingOverlaySettings) {
+            applySettings(settings)
+        }
+
+        override fun onClearConfirmed() {
             controllerRef?.submitLocalClear()
+        }
+
+        override fun onDismissed() {
+            settingsDialog = null
         }
     }
 
     /** 悬浮层画布触摸回调 → 控制器本地提交入口。 */
     private val strokeListener = object : OverlayStrokeListener {
         override fun onStrokeStart(point: Point, tool: Tool, lineWidth: Int) {
-            controllerRef?.submitLocalDrawStart(tool, lineWidth, point)
+            // 颜色取设置弹框中的画笔颜色（默认 UI 红 #FF3B30），随本地 draw_start.color 显式提交
+            controllerRef?.submitLocalDrawStart(tool, lineWidth, point, settings.color)
         }
 
         override fun onStrokeMove(point: Point) {
@@ -198,7 +240,7 @@ object AndroidFloatingOverlay {
      *
      * 未授权、系统不支持或 `addView` 失败时不抛异常：返回 false 并在 [FloatingOverlayState.message] 给出明确提示。
      * 已附加但处于“隐藏”状态时，等价于恢复显示。
-     * 成功时一并附加右下角工具栏窗口（工具栏附加失败不影响观看，仅无工具栏）。
+     * 成功时一并附加悬浮框工具栏窗口（默认停靠右边缘下部；工具栏附加失败不影响观看，仅无工具栏）。
      * API 25 及以下（minSdk 26 后不可达）安全拒绝并返回 false，不抛异常、不添加窗口。
      */
     fun show(context: Context, controller: AirBoardController): Boolean {
@@ -235,7 +277,9 @@ object AndroidFloatingOverlay {
             }
             return false
         }
-        drawState = FloatingOverlayDrawState()
+        // 组 3：读取持久化设置（画笔颜色 / 大小 / 工具栏透明度；缺失或非法字段各自回退默认）
+        settings = OverlaySettingsStore(appContext).load()
+        drawState = FloatingOverlayDrawState(lineWidth = settings.lineWidth)
         val view = BoardOverlayView(appContext).apply {
             setStrokeListener(strokeListener)
             setDrawState(drawState)
@@ -265,7 +309,7 @@ object AndroidFloatingOverlay {
     }
 
     /**
-     * 进入 / 退出绘制模式（仅由工具栏“编辑 / 完成”触发，或隐藏/关闭时自动退出）。
+     * 进入 / 退出绘制模式（仅由工具栏主按钮“编辑 / 观看”触发，或隐藏/关闭时自动退出）。
      *
      * 只更新主悬浮窗 `flags` + `updateViewLayout`，不重建窗口；退出时自动收尾进行中笔画并恢复触摸穿透。
      */
@@ -296,6 +340,7 @@ object AndroidFloatingOverlay {
         if (_state.value.hidden == hidden) return
         if (hidden) {
             if (drawState.isDrawing) setDrawingMode(false)
+            dismissSettingsDialog()
             detachToolbar()
         }
         view.visibility = if (hidden) View.GONE else View.VISIBLE
@@ -348,7 +393,46 @@ object AndroidFloatingOverlay {
 
     private fun applyDrawStateToViews() {
         overlayView?.setDrawState(drawState)
-        toolbarView?.render(drawState)
+        val toolbar = toolbarView
+        toolbar?.render(drawState)
+        relayoutToolbarKeepingBottomEdge()
+    }
+
+    /**
+     * 展开 / 折叠后重算工具栏窗口尺寸与位置：
+     * - 保持面板底边不动（展开向上生长、折叠向下收回），并约束在屏幕可用区内；
+     * - 水平方向保持当前吸附边缘（左 / 右）。
+     */
+    private fun relayoutToolbarKeepingBottomEdge() {
+        val manager = windowManager ?: return
+        val toolbar = toolbarView ?: return
+        val params = toolbarParams ?: return
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        snapAnimator?.cancel()
+        snapAnimator = null
+        val oldBottom = params.y + params.height
+        toolbar.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val newWidth = toolbar.measuredWidth.coerceAtLeast(1)
+        val newHeight = toolbar.measuredHeight.coerceAtLeast(1)
+        val (x, y) = clampOverlayPanelPosition(
+            x = overlayDockX(toolbarEdge, screenWidth, newWidth, dp(TOOLBAR_MARGIN_DP)),
+            y = oldBottom - newHeight,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            panelWidth = newWidth,
+            panelHeight = newHeight,
+        )
+        params.width = newWidth
+        params.height = newHeight
+        params.x = x
+        params.y = y
+        toolbarTopY = y
+        runCatching { manager.updateViewLayout(toolbar, params) }
+        saveToolbarPosition(screenWidth, screenHeight)
     }
 
     /** 仅更新主悬浮窗的触摸标志（观看模式带 `FLAG_NOT_TOUCHABLE`，绘制模式移除）。 */
@@ -361,6 +445,8 @@ object AndroidFloatingOverlay {
     }
 
     private fun detachInternal() {
+        // 先关闭设置弹框（若打开），避免窗口泄漏
+        dismissSettingsDialog()
         // 收尾进行中笔画（若控制器仍在运行会补发 draw_end，避免悬挂未完成笔画）
         overlayView?.finishActiveGesture()
         collectJob?.cancel()
@@ -404,8 +490,49 @@ object AndroidFloatingOverlay {
     }
 
     // ------------------------------------------------------------------------
-    // 工具栏窗口（方案 T1-a：独立小窗口，贴屏幕右下角）
+    // 工具栏窗口（方案 T1-a：竖排小窗口，可拖动并吸附左右边缘）
     // ------------------------------------------------------------------------
+
+    // ------------------------------------------------------------------------
+    // 设置弹框（组 3：颜色 / 大小 / 面板透明度）
+    // ------------------------------------------------------------------------
+
+    /** 打开设置弹框（屏幕中央 + 半透明遮罩；独立悬浮窗置于工具栏之上并拦截全部触摸）。 */
+    private fun openSettingsDialog() {
+        if (settingsDialog != null) return
+        val manager = windowManager ?: return
+        val appContext = appContextRef ?: return
+        val dialog = OverlaySettingsDialog(
+            context = appContext,
+            windowManager = manager,
+            windowType = resolveWindowType(),
+            initialSettings = settings,
+            listener = settingsDialogListener,
+        )
+        val shown = runCatching { dialog.show() }.getOrDefault(false)
+        if (shown) settingsDialog = dialog
+    }
+
+    /** 关闭设置弹框（若已打开；幂等）。 */
+    private fun dismissSettingsDialog() {
+        val dialog = settingsDialog ?: return
+        settingsDialog = null
+        dialog.dismiss()
+    }
+
+    /**
+     * 应用设置变更（弹框内每次颜色 / 大小 / 透明度变化即时调用）：
+     * - 持久化到 `airboard_overlay_settings`；
+     * - 工具栏面板整体透明度实时生效（`alpha = percent / 100`），弹框本身不受影响；
+     * - 画笔大小同步到 [drawState]（影响后续新笔画），颜色由 [strokeListener] 读取 [settings] 提交。
+     */
+    private fun applySettings(newSettings: FloatingOverlaySettings) {
+        if (newSettings == settings) return
+        settings = newSettings
+        appContextRef?.let { OverlaySettingsStore(it).save(newSettings) }
+        toolbarView?.alpha = newSettings.panelAlpha
+        updateDrawState(drawState.selectLineWidth(newSettings.lineWidth))
+    }
 
     private fun attachToolbar() {
         val manager = windowManager ?: return
@@ -414,6 +541,7 @@ object AndroidFloatingOverlay {
         val toolbar = OverlayToolbarView(appContext).apply {
             listener = toolbarListener
             render(drawState)
+            alpha = settings.panelAlpha
         }
         toolbar.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -421,7 +549,21 @@ object AndroidFloatingOverlay {
         )
         val width = toolbar.measuredWidth.coerceAtLeast(1)
         val height = toolbar.measuredHeight.coerceAtLeast(1)
-        val params = buildToolbarLayoutParams(manager, width, height)
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        val (edge, yRatio) = loadToolbarPrefs()
+        toolbarEdge = edge
+        val maxY = (screenHeight - height).coerceAtLeast(0)
+        val initialY = if (yRatio != null && screenHeight > 0) {
+            (yRatio * screenHeight).roundToInt().coerceIn(0, maxY)
+        } else {
+            (screenHeight - height - dp(TOOLBAR_BOTTOM_MARGIN_DP)).coerceIn(0, maxY)
+        }
+        val params = buildToolbarLayoutParams(
+            width = width,
+            height = height,
+            x = overlayDockX(edge, screenWidth, width, dp(TOOLBAR_MARGIN_DP)),
+            y = initialY,
+        )
         val added = runCatching { manager.addView(toolbar, params) }
         if (added.isFailure) {
             // 工具栏附加失败不崩溃：悬浮层仍可作为观看模式使用
@@ -429,9 +571,12 @@ object AndroidFloatingOverlay {
         }
         toolbarView = toolbar
         toolbarParams = params
+        toolbarTopY = initialY
     }
 
     private fun detachToolbar() {
+        snapAnimator?.cancel()
+        snapAnimator = null
         val view = toolbarView
         val manager = windowManager
         toolbarView = null
@@ -441,33 +586,155 @@ object AndroidFloatingOverlay {
         }
     }
 
-    private fun updateToolbarPosition() {
+    private fun beginToolbarDrag() {
+        val params = toolbarParams ?: return
+        snapAnimator?.cancel()
+        snapAnimator = null
+        dragStartX = params.x
+        dragStartY = params.y
+    }
+
+    private fun moveToolbarBy(deltaX: Float, deltaY: Float) {
         val manager = windowManager ?: return
         val view = toolbarView ?: return
         val params = toolbarParams ?: return
         val (screenWidth, screenHeight) = currentScreenSize(manager)
         if (screenWidth <= 0 || screenHeight <= 0) return
-        val margin = dp(TOOLBAR_MARGIN_DP)
-        val bottomMargin = dp(TOOLBAR_BOTTOM_MARGIN_DP)
-        params.x = (screenWidth - params.width - margin).coerceAtLeast(0)
-        params.y = (screenHeight - params.height - bottomMargin).coerceAtLeast(0)
+        val (x, y) = clampOverlayPanelPosition(
+            x = (dragStartX + deltaX).roundToInt(),
+            y = (dragStartY + deltaY).roundToInt(),
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            panelWidth = params.width,
+            panelHeight = params.height,
+        )
+        if (params.x != x || params.y != y) {
+            params.x = x
+            params.y = y
+            toolbarTopY = y
+            runCatching { manager.updateViewLayout(view, params) }
+        }
+    }
+
+    private fun endToolbarDrag() {
+        snapToolbarToNearestEdge()
+    }
+
+    /** 松手吸附：按面板中心与屏幕中点比较选择最近左 / 右边缘，200ms 减速动画平移过去。 */
+    private fun snapToolbarToNearestEdge() {
+        val manager = windowManager ?: return
+        val view = toolbarView ?: return
+        val params = toolbarParams ?: return
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        val edge = nearestOverlayDockEdge(params.x.toFloat(), params.width.toFloat(), screenWidth.toFloat())
+        toolbarEdge = edge
+        val targetX = overlayDockX(edge, screenWidth, params.width, dp(TOOLBAR_MARGIN_DP))
+        val startX = params.x
+        snapAnimator?.cancel()
+        if (startX == targetX) {
+            params.x = targetX
+            runCatching { manager.updateViewLayout(view, params) }
+            saveToolbarPosition(screenWidth, screenHeight)
+            return
+        }
+        val animator = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = SNAP_ANIMATION_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animation ->
+                params.x = animation.animatedValue as Int
+                runCatching { manager.updateViewLayout(view, params) }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (snapAnimator === animation) snapAnimator = null
+                    params.x = targetX
+                    runCatching { manager.updateViewLayout(view, params) }
+                    saveToolbarPosition(screenWidth, screenHeight)
+                }
+            })
+        }
+        snapAnimator = animator
+        animator.start()
+    }
+
+    private fun updateToolbarPosition() {
+        // 旋转 / 分辨率变化：保持吸附边缘，垂直位置按持久化比例映射到新屏幕高度并约束在可用区内；
+        // 此处不回写比例——否则被临时夹取后的 y 会覆盖持久化位置，旋回原方向时无法还原
+        // （例如竖屏底部展开态旋转到横屏被夹到顶部，再旋回竖屏会停在顶部而非回到原位置）
+        val manager = windowManager ?: return
+        val view = toolbarView ?: return
+        val params = toolbarParams ?: return
+        val (screenWidth, screenHeight) = currentScreenSize(manager)
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        snapAnimator?.cancel()
+        snapAnimator = null
+        val (_, yRatio) = loadToolbarPrefs()
+        val desiredY = if (yRatio != null) {
+            (yRatio * screenHeight).roundToInt()
+        } else {
+            toolbarTopY
+        }
+        val (x, y) = clampOverlayPanelPosition(
+            x = overlayDockX(toolbarEdge, screenWidth, params.width, dp(TOOLBAR_MARGIN_DP)),
+            y = desiredY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            panelWidth = params.width,
+            panelHeight = params.height,
+        )
+        params.x = x
+        params.y = y
+        toolbarTopY = y
         runCatching { manager.updateViewLayout(view, params) }
     }
 
-    private fun buildToolbarLayoutParams(manager: WindowManager, width: Int, height: Int): WindowManager.LayoutParams {
+    private fun buildToolbarLayoutParams(
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+    ): WindowManager.LayoutParams {
         val type = resolveWindowType()
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        val (screenWidth, screenHeight) = currentScreenSize(manager)
-        val margin = dp(TOOLBAR_MARGIN_DP)
-        val bottomMargin = dp(TOOLBAR_BOTTOM_MARGIN_DP)
         return WindowManager.LayoutParams(width, height, type, flags, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (screenWidth - width - margin).coerceAtLeast(0)
-            y = (screenHeight - height - bottomMargin).coerceAtLeast(0)
+            this.x = x
+            this.y = y
+        }
+    }
+
+    /** 读取工具栏位置持久化（吸附边缘 + 垂直位置比例）；无记录时回退默认右边缘 / 底部 72dp 基准。 */
+    private fun loadToolbarPrefs(): Pair<OverlayDockEdge, Float?> {
+        val prefs = appContextRef?.getSharedPreferences(TOOLBAR_PREFS_NAME, Context.MODE_PRIVATE)
+        val edge = if (prefs?.getString(TOOLBAR_KEY_EDGE, null) == TOOLBAR_EDGE_LEFT) {
+            OverlayDockEdge.LEFT
+        } else {
+            OverlayDockEdge.RIGHT
+        }
+        val ratio = prefs?.getFloat(TOOLBAR_KEY_Y_RATIO, -1f)?.takeIf { it in 0f..1f }
+        return edge to ratio
+    }
+
+    /** 持久化吸附边缘与垂直位置比例（y / 屏幕可用高度），旋转后按新高度等比还原。 */
+    private fun saveToolbarPosition(screenWidth: Int, screenHeight: Int) {
+        val context = appContextRef ?: return
+        val params = toolbarParams ?: return
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        val ratio = (params.y.toFloat() / screenHeight.toFloat()).coerceIn(0f, 1f)
+        runCatching {
+            context.getSharedPreferences(TOOLBAR_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(
+                    TOOLBAR_KEY_EDGE,
+                    if (toolbarEdge == OverlayDockEdge.LEFT) TOOLBAR_EDGE_LEFT else TOOLBAR_EDGE_RIGHT,
+                )
+                .putFloat(TOOLBAR_KEY_Y_RATIO, ratio)
+                .apply()
         }
     }
 
@@ -551,6 +818,13 @@ object AndroidFloatingOverlay {
 
     private const val TOOLBAR_MARGIN_DP: Int = 12
     private const val TOOLBAR_BOTTOM_MARGIN_DP: Int = 72
+    /** 松手吸附动画时长（毫秒）。 */
+    private const val SNAP_ANIMATION_MS: Long = 200L
+    private const val TOOLBAR_PREFS_NAME: String = "airboard_overlay_toolbar"
+    private const val TOOLBAR_KEY_EDGE: String = "edge"
+    private const val TOOLBAR_KEY_Y_RATIO: String = "y_ratio"
+    private const val TOOLBAR_EDGE_LEFT: String = "left"
+    private const val TOOLBAR_EDGE_RIGHT: String = "right"
 }
 
 /**

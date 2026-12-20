@@ -94,13 +94,14 @@ interface AirBoardServer {
     // PC 置顶层使用 [com.hpu.airboard.core.AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID]。
     // ------------------------------------------------------------------------
 
-    /** 发起端本地开始一条笔画：写入 StrokeStore 并向全部 WS 客户端广播 `draw_relay(start)`。 */
+    /** 发起端本地开始一条笔画：写入 StrokeStore 并向全部 WS 客户端广播 `draw_relay(start)`；[color] 缺省/非法回退 accent。 */
     suspend fun submitLocalDrawStart(
         strokeId: String,
         tool: com.hpu.airboard.protocol.Tool,
         lineWidth: Int,
         point: com.hpu.airboard.protocol.Point,
         clientId: String = AppConfig.LOCAL_OVERLAY_CLIENT_ID,
+        color: String = AppConfig.STROKE_COLOR_DEFAULT,
     )
 
     /** 发起端本地追加/更新笔画：广播 `draw_relay(move)`。 */
@@ -247,6 +248,7 @@ class PlaceholderAirBoardServer : AirBoardServer {
         lineWidth: Int,
         point: com.hpu.airboard.protocol.Point,
         clientId: String,
+        color: String,
     ) = Unit
 
     override suspend fun submitLocalDrawMove(

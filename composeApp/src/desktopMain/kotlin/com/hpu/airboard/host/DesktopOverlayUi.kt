@@ -87,7 +87,7 @@ internal fun desktopOverlayEntryUi(
     overlayAttached -> DesktopOverlayEntryUi(
         status = DesktopOverlayEntryStatus.ACTIVE,
         statusLabel = "显示中",
-        hint = "置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“完成”恢复穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
+        hint = "置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
         primaryLabel = "关闭置顶批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,
@@ -121,13 +121,25 @@ internal fun desktopOverlayEntryUi(
  */
 internal fun desktopOverlayBackgroundAlpha(drawing: Boolean): Int = if (drawing) 1 else 0
 
-/** 工具栏“编辑 / 完成”模式键切换：观看 ↔ 绘制（纯函数，置顶层与单测共用）。 */
+/** 工具栏主按钮模式切换：观看 ↔ 绘制（纯函数，置顶层与单测共用）。 */
 internal fun desktopOverlayModeAfterToggle(mode: FloatingOverlayMode): FloatingOverlayMode =
     if (mode == FloatingOverlayMode.DRAWING) FloatingOverlayMode.VIEWING else FloatingOverlayMode.DRAWING
 
-/** 工具栏模式键文案：绘制中显示“完成”，观看中显示“编辑”。 */
+/** 工具栏主按钮 tooltip 文案：绘制中（展开态）显示“观看”，观看中（折叠态）显示“编辑”。 */
 internal fun desktopOverlayModeLabel(mode: FloatingOverlayMode): String =
-    if (mode == FloatingOverlayMode.DRAWING) "完成" else "编辑"
+    if (mode == FloatingOverlayMode.DRAWING) "观看" else "编辑"
+
+/** 清空图层二次确认文案（与 Android 设置弹框 / 浏览器端 5.1 基线一致）。 */
+internal const val DESKTOP_OVERLAY_CLEAR_CONFIRM_MESSAGE: String = "清空所有标注？此操作不可撤销"
+
+/** 工具栏面板整体不透明度（组 4 本批固定 90%，后续设置入口由 hover 二级子框提供）。 */
+internal const val DESKTOP_OVERLAY_TOOLBAR_PANEL_ALPHA: Float = 0.90f
+
+/** 工具栏拖动判定阈值（逻辑像素，随缩放因子放大；与 Android 8dp 约定一致）。 */
+internal const val DESKTOP_OVERLAY_TOOLBAR_DRAG_THRESHOLD: Float = 8f
+
+/** 工具栏位置持久化千分比刻度（0..1000）。 */
+internal const val DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE: Int = 1000
 
 /** 置顶层工具栏按屏幕缩放因子放大后的逻辑尺寸。 */
 internal data class DesktopOverlayToolbarSize(val width: Int, val height: Int)
@@ -138,9 +150,9 @@ internal const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCALE: Float = 1.5f
 /** 工具栏面板占屏幕面积上限（裁决 Q10：不超过约 30%）。 */
 private const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCREEN_AREA_FRACTION: Double = 0.30
 
-/** 2.6 基准面板尺寸（未放大时的逻辑尺寸）。 */
-private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 292
-private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 108
+/** 竖排工具栏展开态基准面板尺寸（未放大时的逻辑尺寸）：宽 68 = 内边距 16 + 按钮 52，高 348 = 按钮 7×44 + 间距 6×4 + 内边距 16。 */
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 68
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 348
 
 /**
  * 计算工具栏生效缩放因子（裁决 Q10 / P6）：
@@ -230,4 +242,95 @@ internal fun desktopOverlayToolbarLocation(
         screen.x + screen.width - toolbarWidth - marginRight,
         screen.y + screen.height - toolbarHeight - marginBottom,
     )
+}
+
+/**
+ * 工具栏移动量是否超过拖动阈值（纯函数）：dx / dy 为局部坐标像素差，阈值为已按缩放因子换算的像素值。
+ * 严格大于阈值才进入拖动（与 Android 手势"移动 > 8dp"一致）；阈值非法时任意非零位移都算移动。
+ */
+internal fun desktopOverlayToolbarExceedsDragThreshold(dx: Int, dy: Int, thresholdPx: Float): Boolean {
+    if (!thresholdPx.isFinite() || thresholdPx <= 0f) return dx != 0 || dy != 0
+    return dx.toDouble() * dx.toDouble() + dy.toDouble() * dy.toDouble() > thresholdPx.toDouble() * thresholdPx.toDouble()
+}
+
+/**
+ * 工具栏窗口位置约束（纯函数）：完全限制在屏幕可用区内（拖动到屏幕外时贴边）。
+ * 屏幕坐标可能为负（副屏在主屏左侧），约束按 screen.x / screen.y 偏移计算。
+ */
+internal fun desktopOverlayToolbarClamp(
+    x: Int,
+    y: Int,
+    screen: Rectangle,
+    toolbarWidth: Int,
+    toolbarHeight: Int,
+): java.awt.Point {
+    val maxX = screen.x + (screen.width - toolbarWidth).coerceAtLeast(0)
+    val maxY = screen.y + (screen.height - toolbarHeight).coerceAtLeast(0)
+    return java.awt.Point(
+        x.coerceIn(screen.x, maxX),
+        y.coerceIn(screen.y, maxY),
+    )
+}
+
+/**
+ * 折叠 / 展开导致尺寸变化时的窗口边界（纯函数）：保持底边（与 Android 一致，展开向上生长、折叠向下收回）
+ * 与左边缘不变，并约束在当前屏幕可用区内。
+ */
+internal fun desktopOverlayToolbarResizeBounds(
+    current: Rectangle,
+    newWidth: Int,
+    newHeight: Int,
+    screen: Rectangle,
+): Rectangle {
+    val width = newWidth.coerceAtLeast(1)
+    val height = newHeight.coerceAtLeast(1)
+    val bottom = current.y + current.height
+    val clamped = desktopOverlayToolbarClamp(current.x, bottom - height, screen, width, height)
+    return Rectangle(clamped.x, clamped.y, width, height)
+}
+
+/**
+ * 工具栏锚点（左边缘 x + 底边 y）在屏幕内的千分比（0..1000，纯函数），用于跨会话位置持久化。
+ *
+ * 锚点取底边而非顶边：折叠 / 展开保持底边不变（展开向上生长、折叠向下收回），
+ * 因此无论会话结束时处于折叠态还是展开态，恢复出的面板底边位置都一致；
+ * x 按（屏幕宽 - 工具栏宽）归一化（竖排工具栏折叠 / 展开宽度相同）。
+ */
+internal fun desktopOverlayToolbarAnchorRatio(
+    screen: Rectangle,
+    x: Int,
+    bottomY: Int,
+    toolbarWidth: Int,
+): Pair<Int, Int> {
+    val spanX = (screen.width - toolbarWidth).coerceAtLeast(1)
+    val height = screen.height.coerceAtLeast(1)
+    val rx = ((x - screen.x).toDouble() / spanX * DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+        .roundToInt()
+        .coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    val rb = ((bottomY - screen.y).toDouble() / height * DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+        .roundToInt()
+        .coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    return rx to rb
+}
+
+/**
+ * 千分比锚点（左边缘 x + 底边 y）→ 工具栏窗口边界（纯函数）：按当前屏幕（尺寸 / 原点可能变化）
+ * 与工具栏当前尺寸换算，保持底边并约束在屏幕可用区内。非法千分比夹取到 0..1000。
+ */
+internal fun desktopOverlayToolbarBoundsFromAnchorRatio(
+    screen: Rectangle,
+    toolbarWidth: Int,
+    toolbarHeight: Int,
+    xPermille: Int,
+    bottomPermille: Int,
+): Rectangle {
+    val width = toolbarWidth.coerceAtLeast(1)
+    val height = toolbarHeight.coerceAtLeast(1)
+    val spanX = (screen.width - width).coerceAtLeast(0)
+    val rx = xPermille.coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    val rb = bottomPermille.coerceIn(0, DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE)
+    val x = screen.x + (spanX.toDouble() * rx / DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE).roundToInt()
+    val bottom = screen.y + (screen.height.toDouble() * rb / DESKTOP_OVERLAY_TOOLBAR_POSITION_SCALE).roundToInt()
+    val clamped = desktopOverlayToolbarClamp(x, bottom - height, screen, width, height)
+    return Rectangle(clamped.x, clamped.y, width, height)
 }

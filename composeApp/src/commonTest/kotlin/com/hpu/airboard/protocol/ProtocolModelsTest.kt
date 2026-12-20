@@ -1,5 +1,6 @@
 package com.hpu.airboard.protocol
 
+import com.hpu.airboard.core.AppConfig
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -159,6 +160,87 @@ class ProtocolModelsTest {
 
         val roundTrip = decodeMessage<ServerMessage>(json)
         assertEquals(snapshot, roundTrip)
+    }
+
+    @Test
+    fun strokeColorDefaultsToAccentAndSerializesWhenNonDefault() {
+        // 老客户端/快照缺省 color：解码为默认可 accent
+        val legacy = assertIs<StateSnapshotMessage>(
+            decodeMessage<ServerMessage>(
+                """
+                {
+                  "type":"state_snapshot","protocolVersion":1,"sessionId":"s-3f9c2a71",
+                  "clientId":"c-7f3a91d2","revision":1,"allowAnnotation":true,"hostName":"AirBoard-Pixel",
+                  "clients":[],
+                  "strokes":[
+                    {"strokeId":"stroke-0001","clientId":"c-7f3a91d2","tool":"pen","lineWidth":4,
+                     "points":[{"x":0.1,"y":0.2}],"finished":true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(AppConfig.STROKE_COLOR_DEFAULT, legacy.strokes.single().color)
+
+        // 非默认颜色编码显式输出并可往返
+        val colored = Stroke(
+            strokeId = "stroke-0002",
+            clientId = "c-7f3a91d2",
+            tool = Tool.PEN,
+            lineWidth = 4,
+            points = listOf(Point(0.1f, 0.2f)),
+            finished = true,
+            color = "#007AFF",
+        )
+        val snapshot = StateSnapshotMessage(
+            protocolVersion = 1,
+            sessionId = "s-3f9c2a71",
+            clientId = "c-7f3a91d2",
+            revision = 2,
+            allowAnnotation = true,
+            hostName = "AirBoard-Pixel",
+            clients = emptyList(),
+            strokes = listOf(colored),
+        )
+        val json = encodeMessage<ServerMessage>(snapshot)
+        assertTrue(json.contains(""""color":"#007AFF""""), json)
+        val roundTrip = assertIs<StateSnapshotMessage>(decodeMessage<ServerMessage>(json))
+        assertEquals(colored, roundTrip.strokes.single())
+        assertEquals("#007AFF", roundTrip.strokes.single().color)
+
+        // 默认 accent 等于默认值，编码时省略（解码端按缺省回退 accent）
+        val defaultJson = encodeMessage<ServerMessage>(
+            snapshot.copy(strokes = listOf(colored.copy(color = AppConfig.STROKE_COLOR_DEFAULT))),
+        )
+        assertFalse(defaultJson.contains(""""color""""), defaultJson)
+    }
+
+    @Test
+    fun drawStartColorIsOptionalAndDrawRelayCarriesStartColor() {
+        val withoutColor = encodeMessage<ClientMessage>(
+            DrawStartMessage("stroke-0001", Tool.PEN, 4, Point(0.1f, 0.2f)),
+        )
+        assertFalse(withoutColor.contains(""""color""""), withoutColor)
+
+        val withColor = encodeMessage<ClientMessage>(
+            DrawStartMessage("stroke-0001", Tool.PEN, 4, Point(0.1f, 0.2f), color = "#007aff"),
+        )
+        val decoded = assertIs<DrawStartMessage>(decodeMessage<ClientMessage>(withColor))
+        assertEquals("#007aff", decoded.color)
+
+        val relay = assertIs<DrawRelayMessage>(
+            decodeMessage<ServerMessage>(
+                """{"type":"draw_relay","event":"start","strokeId":"c-7f3a91d2-1-a1b2c3","clientId":"c-7f3a91d2","tool":"pen","lineWidth":4,"color":"#007AFF","point":{"x":0.12,"y":0.34},"revision":13}""",
+            ),
+        )
+        assertEquals("#007AFF", relay.color)
+
+        val relayWithoutColor = assertIs<DrawRelayMessage>(
+            decodeMessage<ServerMessage>(
+                """{"type":"draw_relay","event":"move","strokeId":"c-7f3a91d2-1-a1b2c3","clientId":"c-7f3a91d2","point":{"x":0.15,"y":0.36},"revision":14}""",
+            ),
+        )
+        assertEquals(null, relayWithoutColor.color)
     }
 
     @Test

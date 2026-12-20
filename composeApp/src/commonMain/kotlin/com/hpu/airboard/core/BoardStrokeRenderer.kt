@@ -29,11 +29,12 @@ internal sealed interface BoardShape {
     data class Rect(val left: Float, val top: Float, val width: Float, val height: Float) : BoardShape
 }
 
-/** 单条笔画的绘制计划：[shapes] 为像素图元，[strokeWidth] 为像素线宽，[erase] 为 true 时表示橡皮擦。 */
+/** 单条笔画的绘制计划：[shapes] 为像素图元，[strokeWidth] 为像素线宽，[erase] 为 true 时表示橡皮擦，[colorArgb] 为笔画颜色（ARGB）。 */
 internal data class BoardStrokePlan(
     val shapes: List<BoardShape>,
     val strokeWidth: Float,
     val erase: Boolean,
+    val colorArgb: Int = BoardStrokeRenderer.ACCENT_ARGB,
 )
 
 /**
@@ -53,11 +54,21 @@ internal data class BoardStrokePlan(
  */
 internal object BoardStrokeRenderer {
 
-    /** 标注主色（与 `AirBoardColors.Accent` 一致），各端统一从这里取色后转换为平台颜色类型。 */
+    /** 标注主色（与 `AirBoardColors.Accent` 一致），协议缺省/非法 `color` 的回退色。 */
     const val ACCENT_ARGB: Int = 0xFFFF6B35.toInt()
 
     /** rect / arrow 的最小可见尺寸（像素），与浏览器 `drawSingleStroke` 的 0.5px 阈值一致。 */
     const val MIN_VISIBLE_PX: Float = 0.5f
+
+    /**
+     * 画笔颜色字符串 `#RRGGBB` → ARGB Int（不透明）。
+     * 缺省或非法值经 [AppConfig.normalizeStrokeColor] 回退为默认 accent `#FF6B35`；
+     * 合法值大小写不敏感（规范化后统一大写）。各端绘制时按 [BoardStrokePlan.colorArgb] 着色。
+     */
+    fun colorArgb(color: String?): Int {
+        val normalized = AppConfig.normalizeStrokeColor(color)
+        return (0xFF000000.toInt()) or normalized.substring(1).toInt(16)
+    }
 
     private const val ARROW_HEAD_LENGTH_FACTOR: Float = 0.6f
     private const val ARROW_MIN_HEAD_BASE_PX: Float = 12f
@@ -163,7 +174,12 @@ internal object BoardStrokeRenderer {
             }
         }
         if (shapes.isEmpty()) return null
-        return BoardStrokePlan(shapes = shapes, strokeWidth = width, erase = erase)
+        return BoardStrokePlan(
+            shapes = shapes,
+            strokeWidth = width,
+            erase = erase,
+            colorArgb = colorArgb(stroke.color),
+        )
     }
 
     /** 批量规划（画布尺寸非法或无笔画时返回空列表）；共享同一 scale，避免逐笔重复计算。 */

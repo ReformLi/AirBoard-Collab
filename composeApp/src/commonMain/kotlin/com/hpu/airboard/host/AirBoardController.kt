@@ -115,6 +115,7 @@ class AirBoardController(
                         lineWidth = command.lineWidth,
                         point = command.point,
                         clientId = command.clientId,
+                        color = command.color,
                     )
 
                     is LocalOverlayCommand.Move -> server.submitLocalDrawMove(
@@ -144,19 +145,34 @@ class AirBoardController(
     // 必须在主线程调用（Android 悬浮层触摸回调 / PC 置顶层 AWT 鼠标回调均在 UI 线程）。
     // ------------------------------------------------------------------------
 
-    /** 本地开始一条笔画（默认 Android 悬浮层 clientId）；服务未运行时忽略。 */
-    fun submitLocalDrawStart(tool: Tool, lineWidth: Int, point: Point) {
-        submitLocalDrawStart(AppConfig.LOCAL_OVERLAY_CLIENT_ID, tool, lineWidth, point)
+    /** 本地开始一条笔画（默认 Android 悬浮层 clientId）；服务未运行时忽略。[color] 缺省为 accent。 */
+    fun submitLocalDrawStart(tool: Tool, lineWidth: Int, point: Point, color: String = AppConfig.STROKE_COLOR_DEFAULT) {
+        submitLocalDrawStart(AppConfig.LOCAL_OVERLAY_CLIENT_ID, tool, lineWidth, point, color)
     }
 
-    /** 本地开始一条笔画并归属指定 [clientId]（Android 悬浮层 / PC 桌面置顶批注层）；服务未运行时忽略。 */
-    fun submitLocalDrawStart(clientId: String, tool: Tool, lineWidth: Int, point: Point) {
+    /** 本地开始一条笔画并归属指定 [clientId]（Android 悬浮层 / PC 桌面置顶批注层）；服务未运行时忽略。[color] 非法/缺省回退 accent。 */
+    fun submitLocalDrawStart(
+        clientId: String,
+        tool: Tool,
+        lineWidth: Int,
+        point: Point,
+        color: String = AppConfig.STROKE_COLOR_DEFAULT,
+    ) {
         if (server.state.value !is ServerState.Running) return
         localOverlayStrokeSeq += 1
         val strokeId = AppConfig.localStrokePrefix(clientId) + localOverlayStrokeSeq
         activeLocalStrokeId = strokeId
         activeLocalClientId = clientId
-        localOverlayCommands.trySend(LocalOverlayCommand.Start(clientId, strokeId, tool, lineWidth, point))
+        localOverlayCommands.trySend(
+            LocalOverlayCommand.Start(
+                clientId = clientId,
+                strokeId = strokeId,
+                tool = tool,
+                lineWidth = lineWidth,
+                point = point,
+                color = AppConfig.normalizeStrokeColor(color),
+            ),
+        )
     }
 
     /** 本地追加笔画采样点；无进行中本地笔画或服务未运行时忽略。 */
@@ -204,6 +220,7 @@ class AirBoardController(
             val tool: Tool,
             val lineWidth: Int,
             val point: Point,
+            val color: String = AppConfig.STROKE_COLOR_DEFAULT,
         ) : LocalOverlayCommand
 
         data class Move(val clientId: String, val strokeId: String, val point: Point) : LocalOverlayCommand

@@ -1,0 +1,146 @@
+# AirBoard-Collab 最终验收报告（Phase 5 · 批次组 5）
+
+- 日期：2026-12-20
+- 范围：UI 规范重写（`2.6` Android 悬浮工具栏 / `2.7` PC 置顶工具栏 / `2.9` Android 设置弹框 / `1.5.5` 图标规范 / `4.1` 键盘导航），`DEVICE_TEST_CHECKLIST.md` 更新，四端最终截图汇总与新需求对照
+- 性质：**只改文档**（`docs/UI_DESIGN.md`、`docs/DEVICE_TEST_CHECKLIST.md`、新增本报告与 `docs/screenshots/group5/`）；**未修改任何业务代码、测试、协议、依赖**；未执行 git / 打包命令
+- 结论：**通过**。140 项单测全绿、14 项协议回归通过、`assembleDebug` 成功；组 1–4 新需求逐项落地并与重写后的 `UI_DESIGN.md` 一致；停在最终视觉确认节点
+
+---
+
+## 1. 验证基线
+
+| 项目 | 结果 |
+| --- | --- |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **BUILD SUCCESSFUL，140 项全通过，0 失败 / 0 错误 / 0 跳过**（19 个测试类；`DesktopOverlayUiTest` 19 项、`FloatingOverlaySettingsTest` 6 项、`OverlayDrawTest` 11 项等） |
+| `AIRBOARD_RUN_REGRESSION=1` 同轮重跑 | `KtorAirBoardServerIntegrationTest` 输出 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`（基础 8 + `--edges` 6）；`KtorAirBoardServerEdgeTest` 6 项通过；总计 140 项全通过 |
+| `:composeApp:assembleDebug --offline` | **BUILD SUCCESSFUL**（38 tasks up-to-date，仅确认当前源码可构建） |
+| 截图补拍 | 组 4 的 `07_drag_mid_following_mouse.png`、`08_drag_released_no_snap.png` 已用当前构建重新采集（拖动中/松手后均无 tooltip 气泡残留）；其余截图复用组 1–4 实测 |
+| 文档自检 | 对 `UI_DESIGN.md` 2.6 / 2.7 / 2.9 / 1.5.5 与实现源码逐条对照（见第 5 节），无矛盾项 |
+
+---
+
+## 2. 四端最终截图汇总
+
+> 总览页：`docs/screenshots/group5/overview.html`（浏览器直接打开，含跨端并排与分端卡片）。
+> 跨端并排合成图：`docs/screenshots/group5/android_vs_pc_toolbar.png`（Android 折叠/展开 ↔ PC 折叠/展开）。
+
+### 2.1 跨端对比（Android vs PC 工具栏）
+
+| 文件 | 说明 |
+| --- | --- |
+| `docs/screenshots/group5/android_vs_pc_toolbar.png` | 左 Android（真机）、右 PC（Windows）：折叠态铅笔主按钮、展开态眼睛主按钮 + 画笔高亮并排；同一竖排形态、同一令牌与图标风格 |
+
+### 2.2 Android（真机 HUAWEI HWI-AL00 / Android 9，1080×2160）
+
+| 场景 | 截图（`docs/screenshots/`） | 说明 |
+| --- | --- | --- |
+| 折叠态 | `group2/04_overlay_collapsed.png` | 开启悬浮层后仅显示主按钮（铅笔），面板约 68×60dp |
+| 展开编辑态 · 4 工具各选中 | `group2/05_expanded_edit_pen_selected.png`（画笔）、`group2/07_rect_selected.png`（矩形）、`group2/09_arrow_selected.png`（箭头）、`group2/10_eraser_selected.png`（橡皮） | 主按钮变眼睛（实心 accent），任一时刻有且仅有一个工具高亮；画笔默认选中 |
+| 撤销禁用 / 可用 / 撤销后 | `group2/13_undo_disabled_no_strokes.png`、`group2/14_pen_drawn_undo_enabled.png`、`group2/15_after_undo_disabled.png` | 无可撤销笔画 `opacity 0.38` 且不可点；画一笔恢复，撤销后回禁用 |
+| tooltip | `group2/16_tooltip_watch_expanded.png`、`group2/20_tooltip_edit_collapsed.png`、`group2/22_tooltip_tool_rect_while_pen_selected.png` | 长按 ≥500ms 显示系统 Toast（观看 / 编辑 / 工具名），不触发点击 |
+| 拖动与吸附 | `group2/17_drag_mid_following_finger.png`、`group2/18_snapped_left_bottom_clamped.png`（左吸附）、`group2/26_drag_expanded_mid_following_finger.png`、`group2/27_snapped_right_bottom_clamped.png`（右吸附） | 长按后移动进入拖动，松手 200ms 吸附最近左/右边缘（横竖屏均左右） |
+| 折叠/展开位置保持与持久化 | `group2/19_collapsed_left_bottom.png`、`group2/21_reenabled_position_restored.png`、`group2/28_right_collapsed_bottom.png`、`group2/29_right_expanded_again_bottom.png`、`group3/13_after_app_restart_dialog_persisted.png` | 折叠/展开共用底边锚点；关闭再开启、重启 App 后侧边 + 垂直比例恢复 |
+| 旋转适配 | `group2/23_landscape_left_edge_clamped.png`、`group2/24_rotation_landscape_left_within_screen.png`、`group2/25_rotation_back_portrait_position_restored.png` | 横屏按 `y_ratio` 重定位并约束屏内，旋回竖屏恢复原位置 |
+| 设置弹框 | `group3/01_settings_dialog_full.png`、`group3/14_portrait_dialog_final_build.png`、`group3/15_landscape_dialog_width_capped_scrollable.png` | 屏幕中央卡片 + `overlay` 遮罩；6 色一行、2/4/8 三档、30–100% 滑块、清空图层入口 |
+| 颜色 / 大小 / 透明度 | `group3/02_color_blue_size8_selected.png`、`group3/03_alpha_50_realtime_toolbar_dimmed.png`、`group3/04_closed_by_mask_toolbar_50pct.png`、`group3/05_reopen_dialog_persisted_selection.png`、`group3/11_reopen_overlay_settings_persisted.png`、`group3/12_blue_stroke_linewidth8_after_dialog_closed.png` | 蓝 `#007AFF` + 线宽 8 新笔画生效；透明度 50% 仅作用于工具栏面板；关闭/重开/重启后设置回显 |
+| 清空二次确认（卡片内切换视图） | `group3/06_clear_confirm_view.png`、`group3/07_cancel_returns_to_settings.png`、`group3/08_after_clear_dialog_closed_canvas_empty.png` | 文案“清空所有标注？此操作不可撤销”；取消返回设置、确认清空后关闭弹框并清空画布 |
+| 遮罩行为 | `group3/09_mask_tap_on_toolbar_closes_without_tool_action.png`、`group3/10_card_tap_keeps_dialog_open.png` | 点遮罩关闭且不触发工具栏按钮；点卡片内（含空白）不关闭 |
+
+### 2.3 PC 桌面（Windows，2560×1600 @1.5x，`docs/screenshots/group4/`）
+
+| 场景 | 截图 | 说明 |
+| --- | --- | --- |
+| 折叠态 | `01_collapsed_pencil.png` | 仅主按钮（铅笔），面板 68×60 逻辑像素 × scale，整体 alpha 90% |
+| 展开编辑态 | `02_expanded_eye_pen_selected.png`、`05_rect_selected.png`、`04_red_pen_stroke_full.png`、`06_red_rect_drawn_full.png` | 7 键竖排（主按钮眼睛 + 画笔/矩形/箭头/橡皮/撤销/清空）；工具单选默认画笔；红 `#FF3B30`、线宽 4 绘制 |
+| 拖动跟随 / 不吸附（组 5 补截干净版） | `07_drag_mid_following_mouse.png`、`08_drag_released_no_snap.png` | 按住拖动面板跟随鼠标，松手停在当前位置不吸附；画面无 tooltip 残留 |
+| 折叠/展开位置保持 | `09_collapsed_after_drag_same_bottom.png`、`10_expanded_again_position_kept.png` | 折叠/展开底边与左缘不变 |
+| 撤销 | `11_after_undo_once_rect_removed.png`、`12_after_undo_twice_empty_undo_disabled.png`、`13_undo_disabled_after_undo.png` | 无可撤销时整键 `opacity ×0.38` 且点击无反应 |
+| 清空二次确认 | `14_clear_confirm_dialog_full.png`、`15_clear_confirm_card.png`、`19_after_confirm_clear_canvas_empty.png` | 全屏遮罩 + 居中卡片；确认后画布为空、撤销回禁用 |
+| 取消路径 | `16_mask_click_cancel_still_one_stroke.png`、`17_cancel_button_still_one_stroke.png`、`18_esc_cancel_still_one_stroke.png` | 点遮罩 / 取消 / Esc 均取消且保留已有笔画 |
+| 位置持久化 | `20_position_restored_after_retoggle.png`、`21_toolbar_position_restored_after_restart_collapsed.png`、`22_toolbar_position_restored_after_restart_expanded.png` | 关闭再开启、杀进程重启 App 后恢复保存位置（折叠/展开底边一致） |
+| tooltip | `24_tooltip_hover_pen.png`、`25_tooltip_hidden_while_dragging.png` | 悬停 450ms 自绘气泡显示“画笔”；按下拖动立即隐藏 |
+| 跨端广播 → 浏览器 | `23_red_strokes_after_restart_relay_to_browser.png` | PC 红笔经 `draw_relay` 广播；browser 角色 WS 客户端收到 start/move/end（`color:#FF3B30`、`lineWidth:4`）与快照 |
+
+### 2.4 浏览器（桌面 1280×800 / 移动端，`docs/screenshots/group3/`）
+
+| 场景 | 截图 | 说明 |
+| --- | --- | --- |
+| 已连接 / 画面与工具栏 | `group3/after_connected.png`、`group3/before_connected.png` | 顶栏状态、舞台与底部工具栏 |
+| color 渲染（组 1 已接入，组 3 实拍复用） | `group3/after_drawn.png`、`group3/before_drawn.png` | 浏览器按 `draw_start.color` 渲染笔画（默认红 `#FF3B30`），与 Android / PC 颜色一致；清空确认沿用 3.4 |
+| 移动端布局 | `group3/after_mobile.png`、`group3/before_mobile.png` | 底部固定工具栏、横向滚动 |
+
+---
+
+## 3. 新需求对照表（组 1–4 全部需求）
+
+| 需求 | 状态 | 实现 / 证据 |
+| --- | --- | --- |
+| 折叠 / 展开 | ✅ | commonMain `FloatingOverlayDrawState.panelExpanded` 单一真源；Android `OverlayToolbarView` 折叠 68×60 / 展开 68×348；PC `DesktopOverlayToolbarView` 折叠 68×60 / 展开 68×348 × scale；截图 `group2/04,05`、`group4/01,02` |
+| 拖动 + 吸附（Android） | ✅ | 长按 ≥500ms 后移动 >8dp 进入拖动；松手 200ms `ValueAnimator` 吸附最近左/右边缘（12dp 边距），横竖屏均左右；`group2/17,18,26,27` |
+| 拖动不吸附（PC） | ✅ | 阈值 8 逻辑像素 × scale（屏幕坐标增量）；窗口跟随并约束共享屏内；松手原地不动；`group4/07,08` |
+| 主按钮整合 | ✅ | 折叠=铅笔 / 展开=眼睛；点击同步切换 折叠⇄展开 + 非编辑⇄编辑（`togglePanel()` 派生 `isDrawing`）；Android/PC 共用状态机；`group2/04,05`、`group4/01,02` |
+| 矢量图标 | ✅ | Android 8 个 `ic_overlay_*.xml` VectorDrawable（24×24、1.8 描边、round cap/join、运行时着色）；PC `DesktopOverlayIcons` Graphics2D 自绘同源 path（含 `CLEAR` 垃圾桶）；`UI_DESIGN.md` 1.5.5 已补齐清单 |
+| 工具单选 | ✅ | 编辑/绘制模式下必有且仅有一个高亮，默认 `PEN`；点击已选中项返回原状态不回调；`group2/05,07,09,10`、`group4/02,05` |
+| 撤销禁用 | ✅ | 判定 `clientId = android-overlay / desktop-overlay` 且 `finished` 的本地笔画；无时 Android `alpha=0.38 + isEnabled=false`，PC 整键 ×0.38 且不响应；`group2/13,14,15`、`group4/11,12,13` |
+| 设置弹框（Android） | ✅ | `OverlaySettingsDialog` 独立悬浮窗：屏幕中央卡片 + `overlay` 遮罩；颜色 6 色、大小 2/4/8、透明度 30–100%（步进 5%）、清空图层；`UI_DESIGN.md` 2.9；`group3/01–05,11–15` |
+| 清空二次确认 | ✅ | Android：设置弹框内卡片视图切换（取消返回设置、确认清空后关闭并清空）；PC：工具栏末尾清空按钮 → 全屏遮罩 + 居中卡片（取消/确认清空/遮罩/Esc）；文案统一“清空所有标注？此操作不可撤销”；`group3/06–08`、`group4/14–19` |
+| 持久化 | ✅ | Android 工具栏 `SharedPreferences("airboard_overlay_toolbar")`（`edge` + `y_ratio`）；设置 `airboard_overlay_settings`（`color` / `line_width` / `panel_alpha_percent`）；PC `java.util.prefs`（`toolbar_x_permille` + `toolbar_bottom_permille`）；`group2/19,21,28,29`、`group3/05,11,13`、`group4/20–22` |
+| tooltip | ✅ | Android 长按 ≥500ms 系统 Toast（编辑/观看/画笔/矩形/箭头/橡皮/撤销/设置）；PC 悬停 450ms 自绘气泡（左侧优先，空间不足转右侧）；`group2/16,20,22`、`group4/24,25` |
+| 颜色跨端 | ✅ | 协议 `draw_start.color`（组 1）→ `BoardStrokeRenderer` 按 `Stroke.color` 渲染；Android 默认 `#FF3B30`（可调 6 色）；PC 固定 `#FF3B30`；浏览器按 color 渲染；`group4/23`、`group3/after_drawn.png` |
+| 折叠/展开位置保持 | ✅ | 两端均保持底边（展开向上生长、折叠向下收回）与水平侧/左缘不动；`group2/28,29`、`group4/09,10,21,22` |
+| 工具栏透明度 | ✅ | 设置弹框滑块仅改变工具栏面板整体 alpha（默认 90%），弹框/标注不受影响；`group3/03,04` |
+| 已知副作用（方案 A） | ✅（已知） | 工具栏/设置弹框不设 `FLAG_SECURE`，会被采入 `/frame.jpg`，浏览器可见；已在 `UI_DESIGN.md` 2.6、`DEVICE_TEST_CHECKLIST.md` 8.3 / 10 记录 |
+
+---
+
+## 4. 残留 TODO
+
+| 项 | 说明 | 建议时机 |
+| --- | --- | --- |
+| PC hover 二级子框（颜色/大小/透明度调整入口） | 本批 PC 端按决策不提供设置弹框，固定红 `#FF3B30` / 线宽 4 / 面板 90%；`UI_DESIGN.md` 2.7 已注明“未来以 hover 二级子框提供调整入口” | 后续可选迭代 |
+| PC tooltip 自绘气泡是否与 Android 视觉完全对齐 | Android 使用系统 Toast（短时、系统样式）；PC 使用自绘气泡（`surface` 底 + 圆角 8）；当前按各自平台习惯实现，2.6 / 2.7 分别记录 | 如用户希望统一视觉，可后续把 Android 也改为自绘气泡或调整 PC 气泡尺寸/位置 |
+| PC 清空确认按钮高 40 逻辑像素 | 鼠标桌面场景低于 4 节 44/48 触控基线；若未来支持触屏 Windows 设备建议提升至 44 | 支持触屏 PC 时顺手调整 |
+| macOS / Linux 的 PC 置顶层透明穿透 | 仅 Windows 实测；macOS / Linux 预期不穿透并按降级文案验收（沿用 Phase 4 记录） | 发布跨平台版本前补测 |
+| Android 端组 5 未重拍新截图 | 组 5 不改代码；组 2 / 组 3 的 Android 真机截图直接复用（当前构建仅文档变更） | 无需重拍（如需最终宣传图可后续统一补拍） |
+
+---
+
+## 5. 与 `UI_DESIGN.md` 的最终一致性确认
+
+| 规范章节 | 对照实现 | 结论 |
+| --- | --- | --- |
+| `2.6` 悬浮批注层工具栏（Android） | `OverlayToolbarView.kt`（竖排、68dp 宽、折叠 60dp / 展开 348dp、52×44、间距 4、内边距 8、`#0E1014` 90% + 1px `#2A2F3A` + 圆角 14、主按钮铅笔/眼睛、工具选中 accentSoft+accent、撤销 0.38、长按 500ms Toast、移动 >8dp 取消、长按后拖动）；`AndroidFloatingOverlay.kt`（200ms 吸附动画、左右边缘 12dp、`currentWindowMetrics.bounds`、`SharedPreferences("airboard_overlay_toolbar")` 的 `edge`/`y_ratio`、展开折叠保持底边）；`FloatingOverlayDraw.kt`（`panelExpanded` 单一真源、`togglePanel/selectTool/withUndoAvailable`） | 一致 |
+| `2.7` PC 置顶批注层与工具栏 | `DesktopOverlayUi.kt`（入口五态与 ACTIVE 提示“再点“观看”恢复穿透”、工具栏基准 68×60/348、`desktopOverlayToolbarScale` 上限 1.5 + 展开面积 ≤30%、`desktopOverlayToolbarSize/Clamp/ResizeBounds/AnchorRatio/BoundsFromAnchorRatio`、清空确认文案、面板 alpha 0.90）；`DesktopOverlayToolbarView.kt`（竖排 7 键 + 清空末尾、8 个自绘图标调用、清空 Secondary + Danger、撤销 ×0.38、悬停 450ms 自绘气泡、屏幕坐标拖动阈值、不吸附）；`DesktopOverlayConfirmDialog.kt`（遮罩 rgba(8,10,14,0.82)、340×140 卡片、圆角 16、内边距 24、取消/确认清空）；`DesktopOverlayToolbarPositionStore.kt`（`com/hpu/airboard/desktop-overlay` 的 `toolbar_x_permille`/`toolbar_bottom_permille`） | 一致 |
+| `2.9` 悬浮批注层设置弹框（Android） | `OverlaySettingsDialog.kt`（独立 `TYPE_APPLICATION_OVERLAY` 全屏窗口、不设 `FLAG_NOT_FOCUSABLE`、卡片宽 `min(360dp, 屏宽−40dp)` 下限 240dp、内边距 20dp、圆角 16dp、1px border、elevation 12dp、可滚动、6 色一行、2/4/8 三档、透明度 30–100% 步进 5%、清空图层 → 卡片内确认视图、遮罩/返回键关闭）；`SettingsControls.kt`（色块 34dp + 选中 2dp accent 外环、档位圆点 5/8/13dp、滑块 4dp 轨道 + 20dp 拇指 + 内圈 4dp、disabled/selected 语义）；`OverlaySettingsStore.kt`（`airboard_overlay_settings` 的 `color`/`line_width`/`panel_alpha_percent`）；`FloatingOverlaySettings.kt`（默认红/4/90%、步进吸附、非法值回退） | 一致 |
+| `1.5.5` 图标规范 | 新增 8 图标清单与悬浮层图标规格：Android `ic_overlay_pencil/eye/pen/rect/arrow/eraser/undo/settings.xml` 均为 24×24 viewport、1.8 描边、round cap/join；PC `DesktopOverlayIcons.kt` 8 图标（含 `CLEAR` 垃圾桶，9 行表中以“—”区分平台有无） | 已更新并一致 |
+| `4.1` 键盘导航 | `DesktopFloatingOverlay.kt` 全局 `KeyEventDispatcher`：清空确认弹框打开时 Esc 取消弹框并消费；否则仅绘制模式 Esc 折叠回观看；非绘制/隐藏不拦截；Android 设置弹框返回键关闭 | 已更新并一致 |
+| `2.5` / `2.7` 入口卡片文案 | `FloatingOverlayUi.kt` 与 `DesktopOverlayUi.kt` 的 ACTIVE 提示均为“再点“观看”恢复穿透”；文档已同步为与代码一致的文案 | 已对齐 |
+| `5` 组件清单 / `5.1` 文案基线 | 新增 `OverlayToolbar`、`DesktopOverlayToolbar`、`OverlaySettingsDialog`、`OverlayConfirmDialog`、`TooltipBubble` 行；5.1 新增设置弹框分组文案、确认按钮与 tooltip 文案 | 已更新并一致 |
+| `DEVICE_TEST_CHECKLIST.md` | 新增 8.3（竖排折叠/展开、主按钮、工具单选、撤销、tooltip、拖动吸附、底边保持、位置持久化、设置弹框全项、清空确认、遮罩/返回、持久化、联动清理）；第 10 节旧“2 行 × 5 键 / 编辑完成 / 工具栏线宽清空”改为新形态；第 11 节 PC 新增竖排折叠展开、拖动不吸附与持久化、tooltip、撤销禁用、清空二次确认，更新 140 项单测计数；第 9 节计数同步 140 | 已更新并一致 |
+
+**文档自检发现并处理的旧描述**（均在文档内修正，未改代码）：
+- `UI_DESIGN.md` 1.1：`accent` 不再等同“画笔颜色”；新增 `strokeDefault #FF3B30` 与 6 色说明；
+- `2.5`：ACTIVE 提示“再点‘完成’”改为与代码一致的“再点‘观看’”；
+- `2.6` / `2.7`：旧 2×5 / 292×108 / 编辑-完成 / 工具栏内线宽与清空 / 清空无确认 / 中文短标签全部替换为重写后的现实现描述；
+- `4.1`：Escape 与 PC AWT 工具栏行更新（补清空确认弹框优先消费 Esc、“观看”措辞）。
+
+---
+
+## 6. 需用户目视确认的关键项（最多 5 条）
+
+1. **Android 竖排工具栏折叠/展开 + 主按钮**：折叠态铅笔、展开态眼睛（实心 accent）与 7 键排布（末尾“设置”）；请打开 `group5/android_vs_pc_toolbar.png` 与 `group2/04,05` 确认观感。
+2. **PC 工具栏与 Android 的并排一致性**：同一竖排比例与令牌，PC 末尾为“清空”（Secondary 底 + 红色垃圾桶图标，非整块红底）；确认该清空样式与布局可接受。
+3. **PC 清空二次确认弹框**：全屏遮罩 + 居中 340×140 卡片（`group4/14,15`），文案与按钮视觉是否与 Android 设置弹框一致。
+4. **Android 设置弹框与清空确认视图**：6 色色块、2/4/8 档位、透明度滑块、卡片内切换清空确认（`group3/01,02,03,06`），并注意透明度 50% 时工具栏整体变淡而弹框不受影响（`group3/03`）。
+5. **PC tooltip 自绘气泡**：悬停 450ms 显示于面板左侧、`group4/24` 的位置与尺寸是否满意；是否接受与 Android 系统 Toast 的不同平台表现。
+
+---
+
+## 7. 是否建议进入“项目收尾”
+
+**建议：是（待用户最终视觉确认后）。**
+
+- 组 1–4 的 11 项新需求全部有实现与截图证据，组 5 文档重写与实现逐条一致；
+- 质量门禁：140 项单测 0 失败、协议回归 14 项全通过、`assembleDebug` 成功；
+- 本组零代码改动、零协议改动、零新增依赖；无阻塞性缺陷；
+- 待确认项：以上 5 条目视确认点；PC hover 二级子框与 tooltip 视觉统一为可选 TODO，不阻塞收尾。

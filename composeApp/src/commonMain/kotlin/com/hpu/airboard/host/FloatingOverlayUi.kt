@@ -168,7 +168,7 @@ internal fun floatingOverlayEntryUi(
     overlayAttached -> FloatingOverlayEntryUi(
         status = FloatingOverlayEntryStatus.ACTIVE,
         statusLabel = "显示中",
-        hint = "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“完成”恢复触摸穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
+        hint = "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复触摸穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
         primaryLabel = "关闭悬浮批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,

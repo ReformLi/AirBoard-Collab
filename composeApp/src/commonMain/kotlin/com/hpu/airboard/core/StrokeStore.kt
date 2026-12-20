@@ -91,6 +91,7 @@ data class StrokeSnapshot(
  * - 所有公开方法由 [Mutex] 串行化，返回不可变副本；
  * - `revision` 仅在状态实际变化时自增；
  * - 撤销只删除请求者自己的已完成笔画，不保留墓碑；
+ * - 每笔独立保存 `color`（`startStroke` 传入，非法/缺省回退 accent），后续改色不影响已有笔画；
  * - 清空移除全部笔画且不可撤销；
  * - 达到笔画上限时拒绝新笔画（不淘汰旧笔画），保持所有客户端一致。
  *
@@ -110,6 +111,7 @@ class StrokeStore(
         val clientId: String,
         val tool: Tool,
         val lineWidth: Int,
+        val color: String,
         val points: ArrayList<Point> = ArrayList(),
         var finished: Boolean = false,
     ) {
@@ -120,6 +122,7 @@ class StrokeStore(
             lineWidth = lineWidth,
             points = points.toList(),
             finished = finished,
+            color = color,
         )
     }
 
@@ -139,6 +142,7 @@ class StrokeStore(
         tool: Tool,
         lineWidth: Int,
         point: Point,
+        color: String = AppConfig.STROKE_COLOR_DEFAULT,
     ): StartStrokeResult = mutex.withLock {
         if (!isValidStrokeId(strokeId)) {
             return@withLock StartStrokeResult.Rejected(
@@ -181,6 +185,7 @@ class StrokeStore(
             clientId = clientId,
             tool = tool,
             lineWidth = lineWidth,
+            color = AppConfig.normalizeStrokeColor(color),
             points = arrayListOf(safePoint),
             finished = false,
         )

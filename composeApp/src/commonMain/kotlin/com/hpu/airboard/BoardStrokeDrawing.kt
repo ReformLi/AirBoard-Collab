@@ -19,7 +19,7 @@ import com.hpu.airboard.protocol.Stroke as BoardStroke
  *
  * 几何规划统一由 commonMain 的 [BoardStrokeRenderer] 产出（与 Android 悬浮批注层 `BoardOverlayView` 共用），
  * 本文件只负责把图元落到 Compose [DrawScope]：
- * - pen / rect / arrow：品牌主色描边，圆头圆角，线宽与坐标由共享规划给出；
+ * - pen / rect / arrow：按每条笔画 `stroke.color`（缺省/非法回退 accent）描边，圆头圆角，线宽与坐标由共享规划给出；
  * - eraser：`BlendMode.Clear`（调用方需提供离屏合成层，见 `App.kt` 的 `CompositingStrategy.Offscreen`），只擦除标注层。
  */
 internal fun DrawScope.drawBoardStroke(
@@ -33,7 +33,8 @@ internal fun DrawScope.drawBoardStroke(
 }
 
 internal fun DrawScope.drawBoardStrokePlan(plan: BoardStrokePlan) {
-    val color = if (plan.erase) Color.Black else Color(BoardStrokeRenderer.ACCENT_ARGB)
+    // eraser 使用 BlendMode.Clear 只擦除标注层（颜色不参与）；其余工具按每笔 stroke.color 着色
+    val color = if (plan.erase) Color.Black else Color(plan.colorArgb)
     val blend = if (plan.erase) BlendMode.Clear else BlendMode.SrcOver
     val strokeStyle = Stroke(width = plan.strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
 

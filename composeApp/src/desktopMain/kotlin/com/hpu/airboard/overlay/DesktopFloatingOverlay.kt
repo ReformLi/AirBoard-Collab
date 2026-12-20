@@ -3,12 +3,17 @@ package com.hpu.airboard.overlay
 import com.hpu.airboard.core.AppConfig
 import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.host.AirBoardController
+import com.hpu.airboard.host.DESKTOP_OVERLAY_CLEAR_CONFIRM_MESSAGE
 import com.hpu.airboard.host.DesktopScreenInfo
 import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.FloatingOverlayMode
 import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.desktopOverlayBounds
+import com.hpu.airboard.host.desktopOverlayToolbarAnchorRatio
+import com.hpu.airboard.host.desktopOverlayToolbarBoundsFromAnchorRatio
+import com.hpu.airboard.host.desktopOverlayToolbarClamp
 import com.hpu.airboard.host.desktopOverlayToolbarLocation
+import com.hpu.airboard.host.desktopOverlayToolbarResizeBounds
 import com.hpu.airboard.host.desktopOverlayToolbarScale
 import com.hpu.airboard.host.desktopOverlayToolbarSize
 import com.hpu.airboard.host.hasFinishedStrokeFrom
@@ -36,7 +41,7 @@ import java.awt.Rectangle
 import java.awt.event.KeyEvent
 import javax.swing.JWindow
 
-/** PC 桌面置顶批注层状态（首页入口卡片展示与交互）。 */
+/** PC 桌面置顶批注层状态（首页入口卡片展示与交互 + 工具栏状态）。 */
 internal data class DesktopFloatingOverlayState(
     /** 当前系统是否支持透明置顶窗口（headless / 无 per-pixel translucency 时为 false）。 */
     val supported: Boolean = true,
@@ -44,24 +49,38 @@ internal data class DesktopFloatingOverlayState(
     val attached: Boolean = false,
     /** 用户是否开启“隐藏置顶批注层”（默认 false，隐藏不销毁窗口与订阅）。 */
     val hidden: Boolean = false,
-    val mode: FloatingOverlayMode = FloatingOverlayMode.VIEWING,
-    val tool: Tool = Tool.PEN,
-    val lineWidth: Int = FloatingOverlayDrawState.DEFAULT_LINE_WIDTH,
-    /** 是否存在自己（clientId=desktop-overlay）的已完成笔画；无时撤销按钮禁用（规范 2.7 / Q7）。 */
-    val canUndo: Boolean = false,
+    /**
+     * 工具栏 / 绘制状态：复用 commonMain [FloatingOverlayDrawState]（与 Android 同一套状态机，
+     * `panelExpanded` 为单一真源，派生 `mode / isDrawing / isCollapsed`；工具单选、撤销可用性）。
+     */
+    val draw: FloatingOverlayDrawState = FloatingOverlayDrawState(),
     /** 最近一次操作失败/被拒绝的提示（显示在入口卡片，成功操作后清除）。 */
     val message: String? = null,
-)
+) {
+    val mode: FloatingOverlayMode get() = draw.mode
+    val tool: Tool get() = draw.tool
+    val lineWidth: Int get() = draw.lineWidth
+    /** 是否存在自己（clientId=desktop-overlay）的已完成笔画；无时撤销按钮禁用（规范 2.7 / Q7）。 */
+    val canUndo: Boolean get() = draw.canUndo
+    /** 悬浮框是否展开（默认折叠，只显示主按钮）；展开 ⇔ 编辑 / 绘制模式。 */
+    val panelExpanded: Boolean get() = draw.panelExpanded
+    val isDrawing: Boolean get() = draw.isDrawing
+}
 
 /**
  * PC 桌面透明置顶批注层控制器（进程级单例，AWT 实现）。
  *
- * 设计要点（Phase 3-3）：
+ * 设计要点（Phase 3-3；组 4 重构工具栏）：
  * - 窗口：`JWindow` 全屏覆盖**当前采集屏幕**（`DesktopSharingHost.selectedScreen.bounds`），
  *   `alwaysOnTop` + `focusableWindowState = false` + per-pixel 透明背景；不使用 Compose 透明窗口，
  *   因为 Compose 1.7.3 在 Windows 会把背景设为 alpha=1 以阻止透明像素点击穿透；
- * - 观看模式：背景 alpha=0（分层窗口透明像素不参与命中测试 → 透明区域点击穿透；Windows 实测）；
- *   绘制模式：背景 alpha=1（视觉仍全透明，但整窗命中 → 可全屏绘制）；
+ * - 观看模式（折叠态）：背景 alpha=0（分层窗口透明像素不参与命中测试 → 透明区域点击穿透；Windows 实测）；
+ *   绘制模式（展开态）：背景 alpha=1（视觉仍全透明，但整窗命中 → 可全屏绘制）；
+ * - 工具栏（组 4）：竖排形态（主按钮 → 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空），默认折叠只显示主按钮；
+ *   状态复用 commonMain [FloatingOverlayDrawState]；主按钮同步切换折叠/展开与编辑/非编辑；
+ *   长按拖动改为按下后移动超过 8 逻辑像素即拖动（不吸附），松手停当前位置并持久化（java.util.prefs）；
+ *   清空按钮点击后弹出轻量 AWT 二次确认弹框（遮罩 + 卡片），确认才调用 `submitLocalClear`；
+ *   颜色固定 `STROKE_COLOR_UI_DEFAULT`（#FF3B30 红）、大小固定 4、面板 alpha 固定 90%（PC 设置入口后续提供）；
  * - 渲染：订阅 `AirBoardController.strokes`，按 [FloatingOverlayRefresh] 30fps 节流整层重绘；
  * - 本地提交：固定 `clientId = AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID`，走
  *   `AirBoardController.submitLocalDraw*`（与浏览器 / Android 悬浮层同一 StrokeStore + 广播语义）；
@@ -80,6 +99,16 @@ internal object DesktopFloatingOverlay {
     private var toolbarView: DesktopOverlayToolbarView? = null
     private var controller: AirBoardController? = null
 
+    /** 工具栏当前生效的缩放因子（attach 时按 Q10 计算并缓存，用于尺寸 / 拖动阈值 / 弹框缩放）。 */
+    private var toolbarScale: Float = 1f
+
+    /** 当前共享屏幕边界（工具栏拖动约束、位置持久化、确认弹框覆盖范围）。 */
+    private var overlayScreenBounds: Rectangle? = null
+
+    /** 清空二次确认弹框（同一时刻最多一个；隐藏 / 关闭置顶层时静默销毁）。 */
+    private var confirmDialog: DesktopOverlayConfirmDialog? = null
+    private var confirmingClear: Boolean = false
+
     private var strokesJob: Job? = null
     private var lifecycleJob: Job? = null
     private var lastRevision: Long = -1L
@@ -91,6 +120,17 @@ internal object DesktopFloatingOverlay {
     /** 置顶层显示失败时的固定文案（规范 5.1 / 5.2：不暴露异常类名/堆栈）。 */
     private const val OVERLAY_SHOW_FAILED_MESSAGE: String =
         "无法显示置顶批注层：当前系统窗口透明支持异常，请检查显示设置后重试"
+
+    /** 工具栏交互回调：点击动作 + 拖动（不吸附，松手停在当前位置）。 */
+    private val toolbarListener = object : DesktopOverlayToolbarListener {
+        override fun onAction(action: DesktopToolbarAction) = handleToolbarAction(action)
+
+        override fun onDragStart() = Unit
+
+        override fun onDragMove(deltaX: Int, deltaY: Int) = moveToolbarBy(deltaX, deltaY)
+
+        override fun onDragEnd() = saveToolbarPosition()
+    }
 
     // ------------------------------------------------------------------------
     // 入口卡片调用的公开操作
@@ -140,12 +180,12 @@ internal object DesktopFloatingOverlay {
         }
     }
 
-    /** 观看 ↔ 绘制模式切换（等价 Android 工具栏“编辑 / 完成”）。 */
+    /** 观看 ↔ 绘制模式切换（等价工具栏主按钮：折叠 ↔ 展开，同步编辑 / 非编辑）。 */
     fun setDrawingMode(drawing: Boolean) {
         runOnEdtAndWait {
             if (!_state.value.attached) return@runOnEdtAndWait
             _state.update {
-                it.copy(mode = if (drawing) FloatingOverlayMode.DRAWING else FloatingOverlayMode.VIEWING)
+                it.copy(draw = if (drawing) it.draw.expand() else it.draw.collapse())
             }
             applyState()
         }
@@ -191,11 +231,20 @@ internal object DesktopFloatingOverlay {
         this.controller = controller
         lastRevision = -1L
         lastDrawMs = 0L
+        overlayScreenBounds = Rectangle(bounds)
 
         val view = DesktopOverlayView()
         view.strokeListener = object : DesktopOverlayStrokeListener {
             override fun onStrokeStart(tool: Tool, lineWidth: Int, point: Point) {
-                controller.submitLocalDrawStart(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID, tool, lineWidth, point)
+                // PC 端本地笔画颜色固定为 UI 默认红（#FF3B30），与 Android 一致；
+                // DesktopOverlayView 按 BoardStrokeRenderer 规划产物的 colorArgb 着色
+                controller.submitLocalDrawStart(
+                    AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID,
+                    tool,
+                    lineWidth,
+                    point,
+                    AppConfig.STROKE_COLOR_UI_DEFAULT,
+                )
             }
 
             override fun onStrokeMove(point: Point) {
@@ -216,15 +265,32 @@ internal object DesktopFloatingOverlay {
 
         // Q10 / P6：生效缩放因子不超过 1.5 且面板占屏面积 ≤ 约 30%，边距与尺寸随同一因子放大
         val scale = desktopOverlayToolbarScale(screenScaleFactor(bounds), bounds)
-        val toolbar = DesktopOverlayToolbarView(scale) { action -> handleToolbarAction(action) }
-        val baseSize = DesktopOverlayToolbarView.preferredPanelSize()
+        toolbarScale = scale
+        // 默认折叠（只显示主按钮），状态机与 Android 共用 FloatingOverlayDrawState
+        val initialDraw = FloatingOverlayDrawState()
+        val toolbar = DesktopOverlayToolbarView(scale, toolbarListener).apply {
+            render(initialDraw)
+        }
+        val baseSize = DesktopOverlayToolbarView.preferredPanelSize(initialDraw.panelExpanded)
         val size = desktopOverlayToolbarSize(baseSize.width, baseSize.height, scale)
-        val location = desktopOverlayToolbarLocation(bounds, size.width, size.height, scale)
+        val storedPosition = DesktopOverlayToolbarPositionStore.load()
+        val toolbarBounds = if (storedPosition != null) {
+            desktopOverlayToolbarBoundsFromAnchorRatio(
+                screen = bounds,
+                toolbarWidth = size.width,
+                toolbarHeight = size.height,
+                xPermille = storedPosition.first,
+                bottomPermille = storedPosition.second,
+            )
+        } else {
+            val location = desktopOverlayToolbarLocation(bounds, size.width, size.height, scale)
+            Rectangle(location.x, location.y, size.width, size.height)
+        }
         val toolbarWin = JWindow()
         toolbarWin.background = Color(0, 0, 0, 0)
         toolbarWin.isAlwaysOnTop = true
         toolbarWin.focusableWindowState = false
-        toolbarWin.bounds = Rectangle(location.x, location.y, size.width, size.height)
+        toolbarWin.bounds = toolbarBounds
         toolbarWin.contentPane = toolbar
 
         window.isVisible = true
@@ -240,11 +306,8 @@ internal object DesktopFloatingOverlay {
             it.copy(
                 attached = true,
                 hidden = false,
-                mode = FloatingOverlayMode.VIEWING,
                 message = null,
-                tool = Tool.PEN,
-                lineWidth = FloatingOverlayDrawState.DEFAULT_LINE_WIDTH,
-                canUndo = false,
+                draw = initialDraw,
             )
         }
         applyState()
@@ -283,64 +346,145 @@ internal object DesktopFloatingOverlay {
         // P1 / Q7：撤销可用性随快照实时刷新（clientId=desktop-overlay 且 finished 的笔画）
         val canUndo = latest.hasFinishedStrokeFrom(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
         val current = _state.value
-        if (current.canUndo != canUndo) {
-            _state.update { it.copy(canUndo = canUndo) }
-            toolbarView?.render(current.mode, current.tool, current.lineWidth, canUndo)
+        if (current.draw.canUndo != canUndo) {
+            val updatedDraw = current.draw.withUndoAvailable(canUndo)
+            _state.update { it.copy(draw = updatedDraw) }
+            toolbarView?.render(updatedDraw)
         }
     }
 
     private fun handleToolbarAction(action: DesktopToolbarAction) {
         when (action) {
-            DesktopToolbarAction.TOGGLE_MODE ->
-                setDrawingMode(
-                    com.hpu.airboard.host.desktopOverlayModeAfterToggle(_state.value.mode) ==
-                        FloatingOverlayMode.DRAWING,
-                )
-
+            DesktopToolbarAction.TOGGLE_PANEL -> togglePanel()
             DesktopToolbarAction.TOOL_PEN -> selectTool(Tool.PEN)
             DesktopToolbarAction.TOOL_RECT -> selectTool(Tool.RECT)
             DesktopToolbarAction.TOOL_ARROW -> selectTool(Tool.ARROW)
             DesktopToolbarAction.TOOL_ERASER -> selectTool(Tool.ERASER)
-            DesktopToolbarAction.WIDTH_2 -> selectLineWidth(2)
-            DesktopToolbarAction.WIDTH_4 -> selectLineWidth(4)
-            DesktopToolbarAction.WIDTH_8 -> selectLineWidth(8)
-            DesktopToolbarAction.UNDO ->
+            DesktopToolbarAction.UNDO -> {
                 // 无可撤销笔画时本地拦截，不发送 undo（规范 2.7 / 3.4）
-                if (_state.value.canUndo) {
+                if (_state.value.draw.canUndo) {
                     controller?.submitLocalUndo(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
                 }
-
-            DesktopToolbarAction.CLEAR -> {
-                overlayView?.finishActiveGesture()
-                controller?.submitLocalClear(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
             }
+
+            DesktopToolbarAction.CLEAR -> requestClearConfirmation()
         }
+    }
+
+    /** 主按钮：折叠 ↔ 展开，同时同步 非编辑 ↔ 编辑（状态机复用 [FloatingOverlayDrawState.togglePanel]）。 */
+    private fun togglePanel() {
+        if (!_state.value.attached) return
+        _state.update { it.copy(draw = it.draw.togglePanel()) }
+        applyState()
     }
 
     private fun selectTool(tool: Tool) {
         if (!_state.value.attached) return
-        _state.update { it.copy(tool = tool) }
+        _state.update { it.copy(draw = it.draw.selectTool(tool)) }
         applyState()
     }
 
-    private fun selectLineWidth(width: Int) {
-        if (!_state.value.attached || !AppConfig.isValidLineWidth(width)) return
-        _state.update { it.copy(lineWidth = width) }
-        applyState()
+    /** 清空按钮：先弹轻量二次确认弹框，确认后才执行 [performClear]；取消则返回原界面。 */
+    private fun requestClearConfirmation() {
+        if (confirmingClear) return
+        val screen = overlayScreenBounds ?: return
+        val current = _state.value
+        if (!current.attached || current.hidden) return
+        confirmingClear = true
+        val dialog = DesktopOverlayConfirmDialog(
+            screen = screen,
+            scaleFactor = toolbarScale,
+            message = DESKTOP_OVERLAY_CLEAR_CONFIRM_MESSAGE,
+        ) { confirmed ->
+            // 弹框已自行 dispose：只清理引用并按结果执行
+            confirmDialog = null
+            confirmingClear = false
+            if (confirmed) performClear()
+        }
+        confirmDialog = dialog
+        runCatching { dialog.showDialog() }.onFailure {
+            confirmDialog = null
+            confirmingClear = false
+        }
     }
 
-    /** 按当前状态刷新窗口可见性、背景 alpha（穿透 / 拦截）与工具栏高亮。 */
+    /** 确认清空：先收尾进行中笔画，再提交本地清空（与原有清空语义一致，广播 clear_ack）。 */
+    private fun performClear() {
+        overlayView?.finishActiveGesture()
+        controller?.submitLocalClear(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
+    }
+
+    private fun dismissConfirmDialog() {
+        val dialog = confirmDialog
+        confirmDialog = null
+        confirmingClear = false
+        if (dialog != null) {
+            runCatching { dialog.dismissSilently() }
+        }
+    }
+
+    /** 工具栏拖动（不吸附）：按增量移动窗口并约束在当前屏幕可用区内。 */
+    private fun moveToolbarBy(deltaX: Int, deltaY: Int) {
+        val window = toolbarWindow ?: return
+        val screen = overlayScreenBounds ?: return
+        val bounds = window.bounds ?: return
+        val target = desktopOverlayToolbarClamp(
+            x = bounds.x + deltaX,
+            y = bounds.y + deltaY,
+            screen = screen,
+            toolbarWidth = bounds.width,
+            toolbarHeight = bounds.height,
+        )
+        if (target.x != bounds.x || target.y != bounds.y) {
+            window.bounds = Rectangle(target.x, target.y, bounds.width, bounds.height)
+        }
+    }
+
+    /** 持久化工具栏当前位置（左边缘 x + 底边 y 的千分比，按当前屏幕换算）；失败忽略。 */
+    private fun saveToolbarPosition() {
+        val window = toolbarWindow ?: return
+        val screen = overlayScreenBounds ?: return
+        val bounds = window.bounds ?: return
+        val (xPermille, bottomPermille) = desktopOverlayToolbarAnchorRatio(
+            screen = screen,
+            x = bounds.x,
+            bottomY = bounds.y + bounds.height,
+            toolbarWidth = bounds.width,
+        )
+        DesktopOverlayToolbarPositionStore.save(xPermille, bottomPermille)
+    }
+
+    /** 保持底边不变地同步工具栏窗口尺寸（展开向上生长 / 折叠向下收回），约束屏幕内并持久化位置。 */
+    private fun syncToolbarWindowBounds(toolbar: DesktopOverlayToolbarView, expanded: Boolean) {
+        val window = toolbarWindow ?: return
+        val screen = overlayScreenBounds ?: return
+        toolbar.preferredSize = DesktopOverlayToolbarView.preferredPanelSize(expanded)
+        val baseSize = DesktopOverlayToolbarView.preferredPanelSize(expanded)
+        val size = desktopOverlayToolbarSize(baseSize.width, baseSize.height, toolbarScale)
+        val current = window.bounds ?: return
+        if (current.width == size.width && current.height == size.height) return
+        window.bounds = desktopOverlayToolbarResizeBounds(current, size.width, size.height, screen)
+        saveToolbarPosition()
+    }
+
+    /** 按当前状态刷新窗口可见性、背景 alpha（穿透 / 拦截）与工具栏状态。 */
     private fun applyState() {
         val current = _state.value
+        val draw = current.draw
         val view = overlayView
-        view?.setTool(current.tool)
-        view?.setLineWidth(current.lineWidth)
-        view?.setDrawingMode(current.mode == FloatingOverlayMode.DRAWING)
+        view?.setTool(draw.tool)
+        view?.setLineWidth(draw.lineWidth)
+        view?.setDrawingMode(draw.mode == FloatingOverlayMode.DRAWING)
 
         val visible = current.attached && !current.hidden
         overlayWindow?.isVisible = visible
         toolbarWindow?.isVisible = visible
-        toolbarView?.render(current.mode, current.tool, current.lineWidth, current.canUndo)
+        val toolbar = toolbarView
+        if (toolbar != null) {
+            toolbar.render(draw)
+            syncToolbarWindowBounds(toolbar, draw.panelExpanded)
+        }
+        if (!visible) dismissConfirmDialog()
         // Q9：仅置顶层可见且处于绘制模式时注册全局 Esc 拦截；其余情况不安装（不拦截任何键）
         if (visible && current.mode == FloatingOverlayMode.DRAWING) {
             installEscapeDispatcher()
@@ -352,17 +496,25 @@ internal object DesktopFloatingOverlay {
     /**
      * Q9：全局 `KeyEventDispatcher` 实现 Esc 退出绘制。
      * - 仅置顶层可见时注册（退出绘制 / 隐藏 / 关闭时移除）；
-     * - 仅在绘制模式拦截 Esc：调用“完成”逻辑（退出绘制、恢复穿透）并消费事件（返回 true）；
+     * - 清空确认弹框打开时：Esc 取消弹框（返回原界面）并消费事件；
+     * - 仅在绘制模式拦截 Esc：折叠回观看模式（等价点击主按钮“观看”）并消费事件（返回 true）；
      * - 非绘制模式或隐藏时不拦截任何按键（返回 false）。
      */
     private fun installEscapeDispatcher() {
         if (escapeDispatcher != null) return
         val dispatcher = KeyEventDispatcher { event ->
+            val current = _state.value
+            if (!current.attached || current.hidden) {
+                return@KeyEventDispatcher false
+            }
             if (event.id != KeyEvent.KEY_PRESSED || event.keyCode != KeyEvent.VK_ESCAPE) {
                 return@KeyEventDispatcher false
             }
-            val current = _state.value
-            if (!current.attached || current.hidden || current.mode != FloatingOverlayMode.DRAWING) {
+            if (confirmDialog != null) {
+                dismissConfirmDialog()
+                return@KeyEventDispatcher true
+            }
+            if (current.mode != FloatingOverlayMode.DRAWING) {
                 return@KeyEventDispatcher false
             }
             setDrawingMode(false)
@@ -384,6 +536,7 @@ internal object DesktopFloatingOverlay {
         lifecycleJob?.cancel()
         lifecycleJob = null
         removeEscapeDispatcher()
+        dismissConfirmDialog()
 
         // 退出前以最后采样点收尾进行中笔画，避免悬挂
         overlayView?.finishActiveGesture()
@@ -395,6 +548,8 @@ internal object DesktopFloatingOverlay {
         toolbarWindow = null
         toolbarView = null
         controller = null
+        toolbarScale = 1f
+        overlayScreenBounds = null
         lastRevision = -1L
         lastDrawMs = 0L
 
@@ -411,8 +566,7 @@ internal object DesktopFloatingOverlay {
             it.copy(
                 attached = false,
                 hidden = false,
-                mode = FloatingOverlayMode.VIEWING,
-                canUndo = false,
+                draw = FloatingOverlayDrawState(),
                 message = null,
             )
         }

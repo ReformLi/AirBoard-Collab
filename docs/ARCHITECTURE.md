@@ -153,7 +153,7 @@ StrokeStore：校验归属/幂等/上限 → 修改 → revision + 1 → 生成 
    └─ 通知发起端本地渲染层（收集当前 strokes，Canvas 重绘）
 ```
 
-- 发起端渲染层与浏览器渲染层共用同一份 `Stroke` 语义：按顺序重放全部笔画，`eraser` 使用 `BlendMode.Clear`（Compose）或 `destination-out`（Canvas）。
+- 发起端渲染层与浏览器渲染层共用同一份 `Stroke` 语义：按顺序重放全部笔画，每笔按自身 `color`（`#RRGGBB`，缺省 accent `#FF6B35`）着色，`eraser` 使用 `BlendMode.Clear`（Compose）或 `destination-out`（Canvas）。
 - 发起端应用内画布只负责“显示 + 渲染”，不把标注画进被采集的屏幕帧（否则会递归采集）；全屏悬浮层在 Phase 3 接入时同理。
 - Phase 1 已实现 Ktor 路由、WS 会话管理、`permission_update` 强制结束，以及 `App.kt` 内的 `AnnotationPreviewCard` 渲染；`strokes` 通过 `AirBoardServer.strokes` 状态流驱动发起端画布。
 
@@ -192,7 +192,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | --- | --- |
 | 存储结构 | `LinkedHashMap<String, Stroke>`（保持插入/绘制顺序）+ `revision: Long`；所有公开方法 `suspend` 且由 `Mutex` 保护。 |
 | 上限 | `maxStrokes = 2000`、`maxPointsPerStroke = 4096`（可注入，便于测试）。 |
-| 新增笔画 `startStroke` | 校验 `strokeId` 格式、`lineWidth ∈ {2,4,8}`、`tool` 枚举、点有限性；`strokeId` 已存在时同属主 → 幂等 `Duplicate`，他人 → `IdConflict`；达上限 → `LimitReached`；否则裁剪坐标并写入，`revision + 1`。 |
+| 新增笔画 `startStroke` | 校验 `strokeId` 格式、`lineWidth ∈ {2,4,8}`、`tool` 枚举、点有限性；`color` 可选（`#RRGGBB`，缺省/非法回退 accent `#FF6B35`，大小写规范化为大写，每笔独立保存）；`strokeId` 已存在时同属主 → 幂等 `Duplicate`，他人 → `IdConflict`；达上限 → `LimitReached`；否则裁剪坐标并写入，`revision + 1`。 |
 | 追加 `appendPoint` | 仅笔画所有者可修改；未知/已完成 → `NoOp`；`pen`/`eraser` 追加（去重连续相同点、受点数上限约束，超出则 `NoOp`）；`rect`/`arrow` 将第二点替换为最新点（若只有一点则追加）；成功 `revision + 1`。 |
 | 结束 `finishStroke` | 仅所有者；未知/已完成 → `NoOp`；`pen`/`eraser` 补入终点（不重复）；`rect`/`arrow` 用终点确定第二点；标记 `finished=true`，`revision + 1`。 |
 | 撤销 `undo` | 仅针对该 `clientId` 的**已完成**笔画；带 `targetStrokeId` 时必须存在且属于请求者；成功删除并 `revision + 1`；否则 `Nothing(revision)`。 |

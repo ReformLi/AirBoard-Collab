@@ -67,6 +67,29 @@ object AppConfig {
     val ALLOWED_LINE_WIDTHS: List<Int> = listOf(2, 4, 8)
     /** lineWidth 的参考长边（渲染时按显示区域最长边等比缩放）。 */
     const val WIDTH_REFERENCE_LONG_EDGE: Int = 960
+
+    // ===== 画笔颜色（协议 draw_start.color 可选字段 / Stroke.color） =====
+    /** 协议缺省画笔色与非法颜色回退值（与 UI Accent `#FF6B35` 一致，旧客户端兜底）。 */
+    const val STROKE_COLOR_DEFAULT: String = "#FF6B35"
+
+    /** UI 默认画笔色（红，高饱和色板；首次绘制由发起端显式随 `draw_start.color` 发送）。 */
+    const val STROKE_COLOR_UI_DEFAULT: String = "#FF3B30"
+
+    /**
+     * 画笔调色板预设（高饱和 6 色：红 / 黄 / 绿 / 蓝 / 黑 / 白）。
+     * 首项与 [STROKE_COLOR_UI_DEFAULT] 一致；黑色为纯黑 `#000000`，在深色画面上需可辨识。
+     * 仅作为 UI 色板预设，协议字段 `Stroke.color` 仍接受任意合法 `#RRGGBB`。
+     */
+    val STROKE_COLOR_PRESETS: List<String> = listOf(
+        "#FF3B30", // 红（UI 默认）
+        "#FFCC00", // 黄
+        "#34C759", // 绿
+        "#007AFF", // 蓝
+        "#000000", // 黑
+        "#FFFFFF", // 白
+    )
+
+    private val STROKE_COLOR_REGEX: Regex = Regex("^#[0-9A-Fa-f]{6}$")
     /** 橡皮擦有效直径相对 lineWidth 的倍数。 */
     const val ERASER_WIDTH_MULTIPLIER: Int = 2
     /** 自由笔画最小采样距离（归一化坐标），浏览器与 Android 悬浮层一致（约 0.0015）。 */
@@ -104,6 +127,16 @@ object AppConfig {
 
     /** 校验 lineWidth 是否为协议允许的 2 / 4 / 8。 */
     fun isValidLineWidth(value: Int): Boolean = value == 2 || value == 4 || value == 8
+
+    /** 校验画笔颜色是否为 `#RRGGBB`（6 位十六进制，大小写均可）。 */
+    fun isValidStrokeColor(value: String?): Boolean = value != null && STROKE_COLOR_REGEX.matches(value)
+
+    /**
+     * 规范化画笔颜色：合法值统一大写（`#rrggbb` → `#RRGGBB`），缺省或非法值回退 [STROKE_COLOR_DEFAULT]。
+     * 服务端/本地提交均用此规则，保证非法值不报错且各端渲染一致。
+     */
+    fun normalizeStrokeColor(value: String?): String =
+        if (isValidStrokeColor(value)) value!!.uppercase() else STROKE_COLOR_DEFAULT
 
     /**
      * 是否为发起端本地（悬浮层 / 置顶批注层）专用 clientId。

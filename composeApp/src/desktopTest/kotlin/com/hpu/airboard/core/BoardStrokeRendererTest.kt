@@ -248,4 +248,56 @@ class BoardStrokeRendererTest {
         assertTrue(BoardStrokeRenderer.planAll(strokes, 0f, 960f).isEmpty(), "非法画布尺寸应返回空")
         assertTrue(BoardStrokeRenderer.planAll(emptyList(), 960f, 960f).isEmpty())
     }
+
+    @Test
+    fun planCarriesStrokeColorAndFallsBackToAccent() {
+        fun colored(tool: Tool, color: String) = Stroke(
+            strokeId = "stroke-color-1",
+            clientId = "client-0001",
+            tool = tool,
+            lineWidth = 4,
+            points = listOf(Point(0.1f, 0.1f), Point(0.9f, 0.9f)),
+            finished = true,
+            color = color,
+        )
+
+        // 颜色解析：大小写不敏感并规范化，非法/缺省回退默认 accent
+        assertEquals(BoardStrokeRenderer.ACCENT_ARGB, BoardStrokeRenderer.colorArgb(null))
+        assertEquals(BoardStrokeRenderer.ACCENT_ARGB, BoardStrokeRenderer.colorArgb("not-a-color"))
+        assertEquals(BoardStrokeRenderer.ACCENT_ARGB, BoardStrokeRenderer.colorArgb("#12"))
+        assertEquals(0xFFFF6B35.toInt(), BoardStrokeRenderer.colorArgb("#ff6b35"))
+        assertEquals(0xFFFF3B30.toInt(), BoardStrokeRenderer.colorArgb("#FF3B30"))
+        assertEquals(0xFF007AFF.toInt(), BoardStrokeRenderer.colorArgb("#007aff"))
+        assertEquals(0xFF000000.toInt(), BoardStrokeRenderer.colorArgb("#000000"))
+
+        // 规划产物携带每笔颜色（pen / rect / arrow），与缺省 accent 区分
+        val redPlan = BoardStrokeRenderer.plan(colored(Tool.PEN, "#FF3B30"), 960f, 960f)
+        assertNotNull(redPlan)
+        assertEquals(0xFFFF3B30.toInt(), redPlan.colorArgb)
+        val bluePlan = BoardStrokeRenderer.plan(colored(Tool.RECT, "#007AFF"), 960f, 960f)
+        assertNotNull(bluePlan)
+        assertEquals(0xFF007AFF.toInt(), bluePlan.colorArgb)
+        val arrowPlan = BoardStrokeRenderer.plan(colored(Tool.ARROW, "#34c759"), 960f, 960f)
+        assertNotNull(arrowPlan)
+        assertEquals(0xFF34C759.toInt(), arrowPlan.colorArgb)
+        val invalidPlan = BoardStrokeRenderer.plan(colored(Tool.PEN, "#ZZZZZZ"), 960f, 960f)
+        assertNotNull(invalidPlan)
+        assertEquals(BoardStrokeRenderer.ACCENT_ARGB, invalidPlan.colorArgb)
+    }
+
+    @Test
+    fun planAllKeepsPerStrokeColorIndependent() {
+        val strokes = listOf(
+            Stroke("stroke-0001", "client-0001", Tool.PEN, 4, listOf(Point(0f, 0f), Point(1f, 1f)), true, "#FF3B30"),
+            Stroke("stroke-0002", "client-0001", Tool.RECT, 2, listOf(Point(0.1f, 0.1f), Point(0.4f, 0.4f)), true, "#000000"),
+            Stroke("stroke-0003", "client-0001", Tool.ARROW, 8, listOf(Point(0.2f, 0.2f), Point(0.8f, 0.8f)), true, "#FFFFFF"),
+        )
+        val plans = BoardStrokeRenderer.planAll(strokes, 960f, 960f)
+        assertEquals(3, plans.size)
+        assertEquals(
+            listOf(0xFFFF3B30.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt()),
+            plans.map { it.colorArgb },
+            "不同 color 的笔画应各自产出对应颜色的图元计划",
+        )
+    }
 }

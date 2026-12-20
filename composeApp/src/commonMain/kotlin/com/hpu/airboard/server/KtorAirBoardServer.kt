@@ -639,7 +639,16 @@ class KtorAirBoardServer(
 
     private suspend fun handleDrawStart(conn: ClientConnection, message: DrawStartMessage) {
         stateMutex.withLock {
-            when (val result = store.startStroke(message.strokeId, conn.clientId, message.tool, message.lineWidth, message.point)) {
+            when (
+                val result = store.startStroke(
+                    strokeId = message.strokeId,
+                    clientId = conn.clientId,
+                    tool = message.tool,
+                    lineWidth = message.lineWidth,
+                    point = message.point,
+                    color = AppConfig.normalizeStrokeColor(message.color),
+                )
+            ) {
                 is StartStrokeResult.Started -> {
                     val stroke = result.stroke
                     _strokes.value = store.snapshot()
@@ -651,6 +660,7 @@ class KtorAirBoardServer(
                         revision = result.revision,
                         tool = stroke.tool,
                         lineWidth = stroke.lineWidth,
+                        color = stroke.color,
                     )
                     broadcastLocked(encodeMessage(relay), excludeClientId = conn.clientId)
                 }
@@ -764,9 +774,25 @@ class KtorAirBoardServer(
     // clientId 由调用方指定（默认 android-overlay，PC 置顶层传 desktop-overlay）
     // ------------------------------------------------------------------------
 
-    override suspend fun submitLocalDrawStart(strokeId: String, tool: Tool, lineWidth: Int, point: Point, clientId: String) {
+    override suspend fun submitLocalDrawStart(
+        strokeId: String,
+        tool: Tool,
+        lineWidth: Int,
+        point: Point,
+        clientId: String,
+        color: String,
+    ) {
         stateMutex.withLock {
-            when (val result = store.startStroke(strokeId, clientId, tool, lineWidth, point)) {
+            when (
+                val result = store.startStroke(
+                    strokeId = strokeId,
+                    clientId = clientId,
+                    tool = tool,
+                    lineWidth = lineWidth,
+                    point = point,
+                    color = AppConfig.normalizeStrokeColor(color),
+                )
+            ) {
                 is StartStrokeResult.Started -> {
                     val stroke = result.stroke
                     _strokes.value = store.snapshot()
@@ -778,6 +804,7 @@ class KtorAirBoardServer(
                         revision = result.revision,
                         tool = stroke.tool,
                         lineWidth = stroke.lineWidth,
+                        color = stroke.color,
                     )
                     // 本地提交没有对应的 WS 连接，向全部已认证客户端广播（等价 excludeClientId = null）
                     broadcastLocked(encodeMessage(relay), excludeClientId = null)

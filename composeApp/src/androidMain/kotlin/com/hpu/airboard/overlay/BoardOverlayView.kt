@@ -31,7 +31,7 @@ internal interface OverlayStrokeListener {
  *
  * - 完全透明、无背景、无 chrome，只绘制 [StrokeSnapshot] 中的标注（浏览器或本地悬浮层提交）；
  * - 几何规划复用 commonMain 的 [BoardStrokeRenderer]，与发起端应用内 Canvas / 浏览器画布语义一致：
- *   归一化坐标 → 视图宽高，`scale = max(W,H)/960`，pen/rect/arrow 品牌主色描边（圆头圆角），eraser 双倍线宽；
+ *   归一化坐标 → 视图宽高，`scale = max(W,H)/960`，pen/rect/arrow 按每笔 `stroke.color` 描边（缺省 accent，圆头圆角），eraser 双倍线宽；
  * - eraser 使用 `PorterDuff.Mode.CLEAR` 只擦除本层标注：存在 eraser 时用 `saveLayer` 隔离离屏层，
  *   避免擦穿悬浮层下方的屏幕内容（对应 Compose 端 `CompositingStrategy.Offscreen` + `BlendMode.Clear`）；
  * - 触摸绘制（仅绘制模式）：`ACTION_DOWN/MOVE/UP/CANCEL` → 归一化坐标 → [OverlayStrokeListener]；
@@ -209,8 +209,10 @@ internal class BoardOverlayView(context: Context) : View(context) {
 
     private fun drawPlan(canvas: Canvas, plan: BoardStrokePlan) {
         val stroke = if (plan.erase) clearStrokePaint else strokePaint
+        if (!plan.erase) stroke.color = plan.colorArgb
         stroke.strokeWidth = plan.strokeWidth
         val dot = if (plan.erase) clearDotPaint else dotPaint
+        if (!plan.erase) dot.color = plan.colorArgb
         for (shape in plan.shapes) {
             when (shape) {
                 is BoardShape.Polyline -> {

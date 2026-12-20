@@ -620,7 +620,7 @@ async function runAll() {
         end: primaryB.waitFor(relayPredicate(penA, 'end'), 'B 收到 A 的 draw_relay end'),
       };
       primaryA.sendMany([
-        { type: 'draw_start', strokeId: penA, tool: 'pen', lineWidth: 2, point: { x: 0.1, y: 0.1 } },
+        { type: 'draw_start', strokeId: penA, tool: 'pen', lineWidth: 2, color: '#007aff', point: { x: 0.1, y: 0.1 } },
         { type: 'draw_move', strokeId: penA, point: { x: 0.2, y: 0.2 } },
         { type: 'draw_move', strokeId: penA, point: { x: 0.3, y: 0.25 } },
         { type: 'draw_end', strokeId: penA, point: { x: 0.35, y: 0.3 } },
@@ -639,6 +639,7 @@ async function runAll() {
       assertEqual(startMsg.clientId, primaryA.clientId, 'pen relay.clientId 应为 A 的真实 clientId');
       assertEqual(startMsg.tool, 'pen', 'pen relay start.tool');
       assertEqual(startMsg.lineWidth, 2, 'pen relay start.lineWidth');
+      assertEqual(startMsg.color, '#007AFF', 'pen relay start.color 应为规范化大写');
       assertPoint(startMsg.point, 0.1, 0.1, 'pen start.point');
       assertPoint(bMove.point, 0.2, 0.2, 'pen 第一条 move.point');
       assertPoint(bPenRelays[2].point, 0.3, 0.25, 'pen 第二条 move.point');
@@ -665,7 +666,7 @@ async function runAll() {
       };
       const cWaitRectEnd = peerC.waitFor(relayPredicate(rectB, 'end'), 'C 收到 rect 的 draw_relay end');
       primaryB.sendMany([
-        { type: 'draw_start', strokeId: rectB, tool: 'rect', lineWidth: 8, point: { x: 0.2, y: 0.3 } },
+        { type: 'draw_start', strokeId: rectB, tool: 'rect', lineWidth: 8, color: 'not-a-color', point: { x: 0.2, y: 0.3 } },
         { type: 'draw_move', strokeId: rectB, point: { x: 0.5, y: 0.6 } },
         { type: 'draw_end', strokeId: rectB, point: { x: 0.6, y: 0.7 } },
       ]);
@@ -675,6 +676,7 @@ async function runAll() {
       assertEqual(aRectStart.clientId, primaryB.clientId, 'rect relay.clientId 应为 B 的真实 clientId');
       assertEqual(aRectStart.tool, 'rect', 'rect relay start.tool');
       assertEqual(aRectStart.lineWidth, 8, 'rect relay start.lineWidth');
+      assertEqual(aRectStart.color, '#FF6B35', 'rect 非法 color 应回退默认 accent');
       assertPoint(aRectStart.point, 0.2, 0.3, 'rect start.point');
       assertPoint(aRectRelays[1].point, 0.5, 0.6, 'rect move.point');
       assertPoint(aRectEnd.point, 0.6, 0.7, 'rect end.point');
@@ -700,6 +702,7 @@ async function runAll() {
       assertEqual(penStroke.clientId, primaryA.clientId, 'pen 快照 clientId');
       assertEqual(penStroke.tool, 'pen', 'pen 快照 tool');
       assertEqual(penStroke.lineWidth, 2, 'pen 快照 lineWidth');
+      assertEqual(penStroke.color, '#007AFF', 'pen 快照 color');
       assertEqual(penStroke.finished, true, 'pen 快照 finished');
       assertEqual(penStroke.points.length, 4, 'pen 快照 points 数量');
       assertPoint(penStroke.points[0], 0.1, 0.1, 'pen 快照首点');
@@ -709,6 +712,11 @@ async function runAll() {
       assertEqual(rectStroke.clientId, primaryB.clientId, 'rect 快照 clientId');
       assertEqual(rectStroke.tool, 'rect', 'rect 快照 tool');
       assertEqual(rectStroke.lineWidth, 8, 'rect 快照 lineWidth');
+      assertEqual(
+        rectStroke.color === undefined ? '#FF6B35' : rectStroke.color,
+        '#FF6B35',
+        'rect 快照 color 应为默认 accent（默认色可省略编码）',
+      );
       assertEqual(rectStroke.finished, true, 'rect 快照 finished');
       assertEqual(rectStroke.points.length, 2, 'rect 快照 points 数量应为 2（起点、终点）');
       assertPoint(rectStroke.points[1], 0.6, 0.7, 'rect 快照终点');

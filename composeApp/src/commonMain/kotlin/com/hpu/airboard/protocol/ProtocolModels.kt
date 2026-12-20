@@ -87,6 +87,8 @@ data class Point(
  * 一条标注笔画。
  *
  * [finished] 没有默认值，保证序列化时始终显式输出 true / false，便于快照与调试。
+ * [color] 为每笔独立的画笔颜色 `#RRGGBB`；缺省（或等于默认 accent `#FF6B35`）时可省略编码，
+ * 解码方缺省按 [AppConfig.STROKE_COLOR_DEFAULT] 处理；服务端写入前经 [AppConfig.normalizeStrokeColor] 规范化。
  */
 @Serializable
 data class Stroke(
@@ -96,6 +98,7 @@ data class Stroke(
     val lineWidth: Int,
     val points: List<Point>,
     val finished: Boolean,
+    val color: String = AppConfig.STROKE_COLOR_DEFAULT,
 )
 
 /** 在线客户端信息（快照中的 clients）。 */
@@ -173,7 +176,7 @@ data class HelloMessage(
     val name: String? = null,
 ) : ClientMessage
 
-/** 开始一条笔画。 */
+/** 开始一条笔画；`color` 可选（`#RRGGBB`），缺省或非法值由服务端回退为默认 accent。 */
 @Serializable
 @SerialName("draw_start")
 data class DrawStartMessage(
@@ -181,6 +184,7 @@ data class DrawStartMessage(
     val tool: Tool,
     val lineWidth: Int,
     val point: Point,
+    val color: String? = null,
 ) : ClientMessage
 
 /** 追加/更新一条进行中的笔画。 */
@@ -228,7 +232,7 @@ data class StateSnapshotMessage(
     val strokes: List<Stroke>,
 ) : ServerMessage
 
-/** 已提交笔画的增量转发；tool / lineWidth 仅在 event=start 时携带。 */
+/** 已提交笔画的增量转发；tool / lineWidth / color 仅在 event=start 时携带。 */
 @Serializable
 @SerialName("draw_relay")
 data class DrawRelayMessage(
@@ -239,6 +243,7 @@ data class DrawRelayMessage(
     val revision: Long,
     val tool: Tool? = null,
     val lineWidth: Int? = null,
+    val color: String? = null,
 ) : ServerMessage
 
 /** 撤销结果；removedStrokeId 为空表示本次撤销未生效（仅发给请求者）。 */

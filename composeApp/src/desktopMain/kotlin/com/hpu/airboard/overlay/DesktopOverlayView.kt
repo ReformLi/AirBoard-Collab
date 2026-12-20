@@ -151,7 +151,6 @@ internal class DesktopOverlayView : JPanel() {
             lg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             lg.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 
-            val accent = Color(BoardStrokeRenderer.ACCENT_ARGB, true)
             val plans = BoardStrokeRenderer.planAll(
                 snapshot.strokes,
                 boardWidth.toFloat(),
@@ -159,7 +158,8 @@ internal class DesktopOverlayView : JPanel() {
             )
             for (plan in plans) {
                 lg.composite = if (plan.erase) AlphaComposite.Clear else AlphaComposite.SrcOver
-                lg.color = if (plan.erase) Color.BLACK else accent
+                // 非橡皮按笔画 color 着色（缺省/非法由规划阶段回退 accent）；橡皮走 Clear 不依赖颜色
+                lg.color = if (plan.erase) Color.BLACK else Color(plan.colorArgb, true)
                 lg.stroke = BasicStroke(plan.strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
                 for (shape in plan.shapes) {
                     when (shape) {

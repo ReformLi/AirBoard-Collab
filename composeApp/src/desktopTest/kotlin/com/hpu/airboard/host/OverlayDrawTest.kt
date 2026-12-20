@@ -116,4 +116,118 @@ class OverlayDrawTest {
         assertNotNull(defaultFlags)
         assertTrue(defaultFlags.notTouchable)
     }
+
+    // ------------------------------------------------------------------------
+    // 组 2-C：悬浮框形态重构状态机（折叠/展开 ⇔ 非编辑/编辑）+ 吸附几何纯函数
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun defaultPanelStartsCollapsedAndViewing() {
+        val initial = FloatingOverlayDrawState()
+        assertFalse(initial.panelExpanded, "默认折叠（只显示主按钮）")
+        assertTrue(initial.isCollapsed)
+        assertFalse(initial.isDrawing)
+        assertEquals(FloatingOverlayMode.VIEWING, initial.mode)
+        assertEquals(Tool.PEN, initial.tool, "默认工具为画笔（编辑模式下工具单选默认项）")
+        assertEquals(4, initial.lineWidth)
+        assertFalse(initial.canUndo)
+    }
+
+    @Test
+    fun mainButtonToggleSynchronizesPanelExpansionAndDrawingMode() {
+        val collapsed = FloatingOverlayDrawState()
+        val expanded = collapsed.togglePanel()
+        assertTrue(expanded.panelExpanded)
+        assertFalse(expanded.isCollapsed)
+        assertTrue(expanded.isDrawing)
+        assertEquals(FloatingOverlayMode.DRAWING, expanded.mode)
+
+        val collapsedAgain = expanded.togglePanel()
+        assertFalse(collapsedAgain.panelExpanded)
+        assertTrue(collapsedAgain.isCollapsed)
+        assertFalse(collapsedAgain.isDrawing)
+        assertEquals(FloatingOverlayMode.VIEWING, collapsedAgain.mode)
+
+        // expand / collapse 与 toggleMode 同步语义一致
+        assertEquals(expanded, collapsed.enterDrawing())
+        assertEquals(collapsed, expanded.exitDrawing())
+        assertEquals(expanded, collapsed.toggleMode())
+        assertEquals(collapsed, expanded.toggleMode())
+    }
+
+    @Test
+    fun enterAndExitDrawingAreIdempotentAndPreserveToolAndLineWidth() {
+        val configured = FloatingOverlayDrawState()
+            .expand()
+            .selectTool(Tool.ARROW)
+            .selectLineWidth(8)
+        assertTrue(configured.panelExpanded)
+        assertEquals(configured, configured.expand(), "重复展开幂等")
+        assertEquals(configured, configured.enterDrawing(), "重复进入编辑幂等")
+
+        val collapsed = configured.exitDrawing()
+        assertFalse(collapsed.panelExpanded)
+        assertFalse(collapsed.isDrawing)
+        assertEquals(Tool.ARROW, collapsed.tool, "折叠/退出编辑保留当前工具")
+        assertEquals(8, collapsed.lineWidth, "折叠/退出编辑保留当前线宽")
+        assertEquals(collapsed, collapsed.exitDrawing(), "重复折叠幂等")
+        assertEquals(collapsed, collapsed.collapse(), "重复折叠幂等")
+    }
+
+    @Test
+    fun toolSelectionIsSingleAndSelectingSameToolIsNoOp() {
+        val expanded = FloatingOverlayDrawState().expand()
+        var state = expanded
+        for (tool in listOf(Tool.PEN, Tool.RECT, Tool.ARROW, Tool.ERASER)) {
+            state = state.selectTool(tool)
+            assertEquals(tool, state.tool, "当前选中工具唯一为 $tool")
+            assertTrue(state.panelExpanded, "切换工具不折叠面板、不退出编辑")
+        }
+        val rect = expanded.selectTool(Tool.RECT)
+        assertEquals(rect, rect.selectTool(Tool.RECT), "点击已选中工具状态不变")
+        // 切换两次仍只有最后一次选中的工具生效（单选）
+        val eraser = rect.selectTool(Tool.ERASER)
+        assertEquals(Tool.ERASER, eraser.tool)
+        assertFalse(eraser.tool == Tool.RECT)
+    }
+
+    @Test
+    fun undoAvailabilityUpdatesIndependentlyOfPanelToolAndLineWidth() {
+        val base = FloatingOverlayDrawState()
+            .expand()
+            .selectTool(Tool.RECT)
+            .selectLineWidth(8)
+        val canUndo = base.withUndoAvailable(true)
+        assertTrue(canUndo.canUndo)
+        assertEquals(base.panelExpanded, canUndo.panelExpanded)
+        assertEquals(Tool.RECT, canUndo.tool)
+        assertEquals(8, canUndo.lineWidth)
+        assertEquals(canUndo, canUndo.withUndoAvailable(true), "写入相同撤销可用性幂等")
+        val cannotUndo = canUndo.withUndoAvailable(false)
+        assertFalse(cannotUndo.canUndo)
+        assertEquals(Tool.RECT, cannotUndo.tool)
+        assertTrue(cannotUndo.panelExpanded)
+    }
+
+    @Test
+    fun dockEdgeSnapPicksNearestSideAndClampsPanelIntoAvailableArea() {
+        assertEquals(OverlayDockEdge.LEFT, nearestOverlayDockEdge(panelX = 0f, panelWidth = 100f, screenWidth = 1000f))
+        assertEquals(OverlayDockEdge.RIGHT, nearestOverlayDockEdge(panelX = 600f, panelWidth = 100f, screenWidth = 1000f))
+        // 面板中心恰在屏幕中点时归左（<= 中点），略过中点归右
+        assertEquals(OverlayDockEdge.LEFT, nearestOverlayDockEdge(panelX = 450f, panelWidth = 100f, screenWidth = 1000f))
+        assertEquals(OverlayDockEdge.RIGHT, nearestOverlayDockEdge(panelX = 450.1f, panelWidth = 100f, screenWidth = 1000f))
+        assertEquals(OverlayDockEdge.LEFT, nearestOverlayDockEdge(panelX = 449.9f, panelWidth = 100f, screenWidth = 1000f))
+        assertEquals(OverlayDockEdge.RIGHT, nearestOverlayDockEdge(panelX = 451f, panelWidth = 100f, screenWidth = 1000f))
+        assertEquals(OverlayDockEdge.LEFT, nearestOverlayDockEdge(panelX = 10f, panelWidth = 100f, screenWidth = 0f))
+
+        // 吸附左右边缘各留 12dp 边距；小屏下约束在可用区内
+        assertEquals(24, overlayDockX(OverlayDockEdge.LEFT, screenWidth = 1000, panelWidth = 136, marginPx = 24))
+        assertEquals(840, overlayDockX(OverlayDockEdge.RIGHT, screenWidth = 1000, panelWidth = 136, marginPx = 24))
+        assertEquals(0, overlayDockX(OverlayDockEdge.RIGHT, screenWidth = 100, panelWidth = 200, marginPx = 24))
+
+        // 拖动越界约束：面板完全留在屏幕可用区
+        assertEquals(864 to 1104, clampOverlayPanelPosition(2000, 9999, 1000, 1800, 136, 696))
+        assertEquals(0 to 0, clampOverlayPanelPosition(-50, -50, 1000, 1800, 136, 696))
+        assertEquals(864 to 0, clampOverlayPanelPosition(2000, 0, 1000, 500, 136, 696))
+    }
 }

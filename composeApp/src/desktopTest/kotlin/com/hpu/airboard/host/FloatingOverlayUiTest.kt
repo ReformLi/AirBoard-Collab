@@ -186,6 +186,22 @@ class FloatingOverlayUiTest {
     }
 
     @Test
+    fun activeHintUsesWatchCopyInsteadOfComplete() {
+        // 组 3 文案同步：主按钮展开态 tooltip/无障碍描述为“观看”，入口提示不得再写“完成”
+        val active = floatingOverlayEntryUi(
+            permissionGranted = true,
+            isSharing = true,
+            overlayAttached = true,
+            overlayHidden = false,
+            enabled = true,
+        )
+        assertEquals(FloatingOverlayEntryStatus.ACTIVE, active.status)
+        assertTrue(active.hint.contains("（再点“观看”恢复触摸穿透）"), "显示中提示应改为“再点‘观看’”")
+        assertFalse(active.hint.contains("再点“完成”"), "不得残留旧的“再点‘完成’”文案")
+        assertTrue(active.hint.contains("点右下角工具栏“编辑”"), "进入编辑的入口文案保持不变")
+    }
+
+    @Test
     fun refreshPolicyThrottlesToThirtyFps() {
         assertEquals(30, FloatingOverlayRefresh.MAX_FPS)
         assertEquals(33L, FloatingOverlayRefresh.MIN_INTERVAL_MS)

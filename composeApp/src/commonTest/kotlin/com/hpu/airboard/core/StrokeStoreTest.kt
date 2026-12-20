@@ -92,6 +92,64 @@ class StrokeStoreTest {
     }
 
     @Test
+    fun strokeColorIsStoredPerStrokeAndInvalidFallsBackToAccent() = runTest {
+        val store = StrokeStore()
+
+        val colored = assertIs<StartStrokeResult.Started>(
+            store.startStroke("stroke-0101", alice, Tool.PEN, 4, Point(0.1f, 0.1f), color = "#007aff"),
+        )
+        assertEquals("#007AFF", colored.stroke.color)
+
+        val namedInvalid = assertIs<StartStrokeResult.Started>(
+            store.startStroke("stroke-0102", alice, Tool.RECT, 4, Point(0.2f, 0.2f), color = "red"),
+        )
+        assertEquals(AppConfig.STROKE_COLOR_DEFAULT, namedInvalid.stroke.color)
+
+        val shortHex = assertIs<StartStrokeResult.Started>(
+            store.startStroke("stroke-0103", bob, Tool.ARROW, 8, Point(0.3f, 0.3f), color = "#12345"),
+        )
+        assertEquals(AppConfig.STROKE_COLOR_DEFAULT, shortHex.stroke.color)
+
+        // 显式传入默认 accent 与缺省参数等价；追加/结束不改变已有颜色
+        val defaultColor = assertIs<StartStrokeResult.Started>(
+            store.startStroke("stroke-0104", alice, Tool.PEN, 2, Point(0.4f, 0.4f)),
+        )
+        assertEquals(AppConfig.STROKE_COLOR_DEFAULT, defaultColor.stroke.color)
+
+        val finished = assertIs<FinishStrokeResult.Finished>(
+            store.finishStroke("stroke-0101", alice, Point(0.5f, 0.5f)),
+        )
+        assertEquals("#007AFF", finished.stroke.color)
+
+        val snapshot = store.snapshot()
+        assertEquals(
+            listOf("#007AFF", AppConfig.STROKE_COLOR_DEFAULT, AppConfig.STROKE_COLOR_DEFAULT, AppConfig.STROKE_COLOR_DEFAULT),
+            snapshot.strokes.map { it.color },
+        )
+
+        // 预设 6 色均为合法 #RRGGBB；非法/缺失规范化回退 accent
+        assertEquals(6, AppConfig.STROKE_COLOR_PRESETS.size)
+        assertTrue(AppConfig.STROKE_COLOR_PRESETS.all { AppConfig.isValidStrokeColor(it) })
+        assertEquals(
+            listOf("#FF3B30", "#FFCC00", "#34C759", "#007AFF", "#000000", "#FFFFFF"),
+            AppConfig.STROKE_COLOR_PRESETS,
+            "UI 色板为高饱和 6 色（红/黄/绿/蓝/黑/白）",
+        )
+        assertEquals("#FF3B30", AppConfig.STROKE_COLOR_UI_DEFAULT)
+        assertEquals(AppConfig.STROKE_COLOR_UI_DEFAULT, AppConfig.STROKE_COLOR_PRESETS.first())
+        // 协议默认仍为 accent（旧客户端/非法值兜底），独立于 UI 默认红
+        assertEquals("#FF6B35", AppConfig.STROKE_COLOR_DEFAULT)
+        assertEquals("#FF6B35", AppConfig.normalizeStrokeColor(null))
+        assertEquals("#FF6B35", AppConfig.normalizeStrokeColor("#12"))
+        assertEquals("#FF6B35", AppConfig.normalizeStrokeColor("#GGGGGG"))
+        assertEquals("#34C759", AppConfig.normalizeStrokeColor("#34c759"))
+        assertEquals("#007AFF", AppConfig.normalizeStrokeColor("#007aff"))
+        assertEquals("#FF3B30", AppConfig.normalizeStrokeColor("#FF3B30"))
+        assertEquals("#000000", AppConfig.normalizeStrokeColor("#000000"))
+        assertFalse(AppConfig.isValidStrokeColor("FF6B35"))
+    }
+
+    @Test
     fun shapeToolsKeepExactlyTwoPoints() = runTest {
         val store = StrokeStore()
 

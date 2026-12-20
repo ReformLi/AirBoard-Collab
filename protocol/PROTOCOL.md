@@ -233,7 +233,8 @@ X-Frame-Height: 540
     { "x": 0.12, "y": 0.34 },
     { "x": 0.15, "y": 0.36 }
   ],
-  "finished": true
+  "finished": true,
+  "color": "#007AFF"
 }
 ```
 
@@ -245,6 +246,7 @@ X-Frame-Height: 540
 | `lineWidth` | int | 仅允许 `2` / `4` / `8`，含义见第 6.2 节。 |
 | `points` | Point[] | `pen` / `eraser`：首点加后续轨迹点；`rect` / `arrow`：始终为 `[起点, 终点]`（未结束时为 `[起点, 最新点]`）。 |
 | `finished` | bool | 已完成笔画为 `true`；仍在绘制中的笔画为 `false`。**编码时始终显式输出。** |
+| `color` | string | 可选，画笔颜色 `#RRGGBB`（6 位十六进制，大小写不敏感，服务端统一规范化为大写）。缺省或非法值视为默认 accent `#FF6B35`（等于默认 accent 时编码可省略）。每笔独立存储，之后切换颜色不影响已有笔画。 |
 
 #### `ClientInfo`
 
@@ -327,7 +329,7 @@ X-Frame-Height: 540
 }
 ```
 
-**快照语义**：`strokes` 即当前可见标注的全部绘制操作（含 `eraser` 擦除笔画），客户端必须按数组顺序重放；客户端收到后必须先丢弃本地所有笔画及进行中的本地手势，再以快照重建，禁止把快照追加到旧状态之后。
+**快照语义**：`strokes` 即当前可见标注的全部绘制操作（含 `eraser` 擦除笔画），客户端必须按数组顺序重放；客户端收到后必须先丢弃本地所有笔画及进行中的本地手势，再以快照重建，禁止把快照追加到旧状态之后。每条 `Stroke` 可携带 `color`（`#RRGGBB`），缺省按默认 accent `#FF6B35` 渲染。
 
 ### 5.3 绘制消息
 
@@ -340,9 +342,10 @@ X-Frame-Height: 540
 | `tool` | enum | 是 | `pen` / `rect` / `arrow` / `eraser`。 |
 | `lineWidth` | int | 是 | `2` / `4` / `8`。 |
 | `point` | Point | 是 | 起点。 |
+| `color` | string | 否 | 画笔颜色 `#RRGGBB`（如 `#007AFF`）；缺省或非法格式/长度时服务端回退为默认 accent `#FF6B35`（不返回错误）；合法值统一规范化为大写。只影响本条新笔画，已创建笔画颜色不变。 |
 
 ```json
-{ "type": "draw_start", "strokeId": "c-7f3a91d2-1-a1b2c3", "tool": "pen", "lineWidth": 4, "point": { "x": 0.12, "y": 0.34 } }
+{ "type": "draw_start", "strokeId": "c-7f3a91d2-1-a1b2c3", "tool": "pen", "lineWidth": 4, "color": "#007AFF", "point": { "x": 0.12, "y": 0.34 } }
 ```
 
 #### `draw_move`（客户端 → 服务端）
@@ -373,11 +376,12 @@ X-Frame-Height: 540
 | `clientId` | string | ✓ | ✓ | ✓ | 笔画真实所有者（服务端回填）。 |
 | `tool` | enum | ✓ | — | — | 仅 `start` 携带。 |
 | `lineWidth` | int | ✓ | — | — | 仅 `start` 携带。 |
+| `color` | string | ✓ | — | — | 仅 `start` 携带：规范化后的笔画颜色 `#RRGGBB`（缺省/非法输入已回退为 `#FF6B35`）。`move` / `end` 不携带，颜色以 `start`（或 `state_snapshot.strokes[].color`）为准。 |
 | `point` | Point | ✓ | ✓ | ✓ | 本次增量点：start=起点，move=最新点，end=终点。 |
 | `revision` | int64 | ✓ | ✓ | ✓ | 该次变更提交后的状态版本号。 |
 
 ```json
-{ "type": "draw_relay", "event": "start", "strokeId": "c-7f3a91d2-1-a1b2c3", "clientId": "c-7f3a91d2", "tool": "pen", "lineWidth": 4, "point": { "x": 0.12, "y": 0.34 }, "revision": 13 }
+{ "type": "draw_relay", "event": "start", "strokeId": "c-7f3a91d2-1-a1b2c3", "clientId": "c-7f3a91d2", "tool": "pen", "lineWidth": 4, "color": "#007AFF", "point": { "x": 0.12, "y": 0.34 }, "revision": 13 }
 ```
 
 ```json
@@ -544,7 +548,8 @@ X-Frame-Height: 540
 发起端本地悬浮层**不是** WebSocket 会话，不经过 `hello` / 配对流程，但提交的标注与浏览器标注完全同构，复用现有消息类型与 `StrokeStore`：
 
 - 服务端为本地悬浮层保留固定 `clientId = "android-overlay"`（满足 `^[A-Za-z0-9_-]{8,64}$`），不占用 `clients` 列表；浏览器在 `hello` 中声明该 `clientId` 时，服务端会将其视为普通客户端并重新分配随机 `c-xxxxxxxx`，避免冒用本地身份或触发 `SUPERSEDED`；
-- 本地绘制 `draw_start` / `draw_move` / `draw_end`、撤销、清空分别写入与 WS 路径相同的状态机，`strokeId` 形如 `android-overlay-<序号>`；状态变更后向**全部**已认证 WS 客户端广播 `draw_relay`（`clientId = "android-overlay"`）、`undo_ack`（`clientId = "android-overlay"`）或 `clear_ack`（`by = "android-overlay"`），不新增消息字段；
+- 本地绘制 `draw_start` / `draw_move` / `draw_end`、撤销、清空分别写入与 WS 路径相同的状态机，`strokeId` 形如 `android-overlay-<序号>`；状态变更后向**全部**已认证 WS 客户端广播 `draw_relay`（`clientId = "android-overlay"`，`start` 携带 `tool` / `lineWidth` / `color`）、`undo_ack`（`clientId = "android-overlay"`）或 `clear_ack`（`by = "android-overlay"`），无新增消息类型；
+- 本地 `start` 同样支持可选画笔颜色 `color`（缺省/非法回退 `#FF6B35`，与 WS `draw_start` 规则一致），每笔独立保存；
 - PC 桌面透明置顶批注层使用固定 `clientId = "desktop-overlay"`（与 `android-overlay` 隔离），`strokeId` 前缀 `desktop-overlay-`；防冒用规则与 `android-overlay` 相同（`hello` 声明该 ID 时重新分配随机 `c-xxxxxxxx`），广播字段与撤销/清空语义一致；
 - 浏览器按普通标注渲染本地笔画；`undo` 语义仍为“只撤销自己（当前 WS clientId）最近一条已完成笔画”，因此浏览器不能撤销发起端本地笔画，发起端本地撤销也只影响自己的笔画；
 - `permission_update` 只限制 WS 客户端，不影响本地提交（见 5.6）；

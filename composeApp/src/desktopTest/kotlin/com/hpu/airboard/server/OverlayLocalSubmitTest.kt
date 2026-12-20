@@ -62,6 +62,7 @@ class OverlayLocalSubmitTest {
             assertEquals(AppConfig.LOCAL_OVERLAY_CLIENT_ID, stroke.clientId)
             assertEquals(Tool.PEN, stroke.tool)
             assertEquals(4, stroke.lineWidth)
+            assertEquals(AppConfig.STROKE_COLOR_DEFAULT, stroke.color)
             assertFalse(stroke.finished)
             assertEquals(listOf(Point(0.25f, 0.25f)), stroke.points)
 
@@ -152,6 +153,10 @@ class OverlayLocalSubmitTest {
         try {
             browser.send("""{"type":"draw_start","strokeId":"$browserStrokeId","tool":"arrow","lineWidth":2,"point":{"x":0.1,"y":0.2}}""")
             browser.send("""{"type":"draw_end","strokeId":"$browserStrokeId","point":{"x":0.3,"y":0.4}}""")
+            // 等待浏览器笔画经 WS 提交并广播后再提交本地笔画，避免与本地直写产生竞态
+            observer.awaitMessage {
+                it.contains("\"type\":\"draw_relay\"") && it.contains(browserStrokeId) && it.contains("\"event\":\"end\"")
+            }
             running.server.submitLocalDrawStart(localStrokeId, Tool.ERASER, 8, Point(0.5f, 0.5f))
             running.server.submitLocalDrawEnd(localStrokeId, Point(0.7f, 0.7f))
             observer.awaitMessage {
@@ -189,6 +194,73 @@ class OverlayLocalSubmitTest {
             assertTrue(assigned.startsWith("c-"), "应重新分配为普通浏览器 clientId：$assigned")
         } finally {
             client.abort()
+            runCatching { running.server.stop() }
+        }
+    }
+
+    @Test
+    fun strokeColorIsRelayedAndInvalidOrMissingColorFallsBackToAccent() = runBlocking {
+        val running = startServer()
+        val browser = connectAuthed(running.session, "浏览器", clientId = "c-color-0001")
+        val observer = connectAuthed(running.session, "观察端")
+        val late = TestWsClient(wsUri(running.session)).connect()
+        val coloredId = "c-color-0001-1"
+        val legacyId = "c-color-0001-2"
+        val invalidId = "c-color-0001-3"
+        val localId = "android-overlay-1"
+        try {
+            // 1) 合法小写 color：规范化为大写并随 draw_relay(start) 广播
+            browser.send(
+                """{"type":"draw_start","strokeId":"$coloredId","tool":"pen","lineWidth":4,"color":"#007aff","point":{"x":0.1,"y":0.1}}""",
+            )
+            val relayColored = observer.awaitMessage {
+                it.contains("\"type\":\"draw_relay\"") && it.contains(coloredId) && it.contains("\"event\":\"start\"")
+            }
+            assertTrue(relayColored.contains("\"color\":\"#007AFF\""), relayColored)
+
+            // 2) 缺省 color：回退默认 accent
+            browser.send(
+                """{"type":"draw_start","strokeId":"$legacyId","tool":"pen","lineWidth":2,"point":{"x":0.2,"y":0.2}}""",
+            )
+            val relayLegacy = observer.awaitMessage {
+                it.contains("\"type\":\"draw_relay\"") && it.contains(legacyId) && it.contains("\"event\":\"start\"")
+            }
+            assertTrue(relayLegacy.contains("\"color\":\"#FF6B35\""), relayLegacy)
+
+            // 3) 非法 color（长度/格式错误）：不返回 error，回退 accent 并正常写入
+            browser.send(
+                """{"type":"draw_start","strokeId":"$invalidId","tool":"rect","lineWidth":8,"color":"#12AB","point":{"x":0.3,"y":0.3}}""",
+            )
+            val relayInvalid = observer.awaitMessage {
+                it.contains("\"type\":\"draw_relay\"") && it.contains(invalidId) && it.contains("\"event\":\"start\"")
+            }
+            assertTrue(relayInvalid.contains("\"color\":\"#FF6B35\""), relayInvalid)
+
+            // 4) 本地提交 color 同样生效
+            running.server.submitLocalDrawStart(localId, Tool.ARROW, 4, Point(0.4f, 0.4f), color = "#34C759")
+            val relayLocal = observer.awaitMessage {
+                it.contains("\"type\":\"draw_relay\"") && it.contains(localId) && it.contains("\"event\":\"start\"")
+            }
+            assertTrue(relayLocal.contains("\"color\":\"#34C759\""), relayLocal)
+
+            // 每笔独立保存颜色：后画笔画颜色不影响先画笔画
+            assertEquals(
+                listOf("#007AFF", AppConfig.STROKE_COLOR_DEFAULT, AppConfig.STROKE_COLOR_DEFAULT, "#34C759"),
+                running.server.strokes.value.strokes.map { it.color },
+            )
+
+            // 新加入客户端快照：非默认颜色显式携带，默认 accent 省略编码（解码端回退 accent）
+            late.send(
+                """{"type":"hello","protocolVersion":1,"code":"${running.session.pairingCode}","name":"后加入"}""",
+            )
+            val lateSnapshot = late.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+            assertTrue(lateSnapshot.contains("\"color\":\"#007AFF\""), lateSnapshot)
+            assertTrue(lateSnapshot.contains("\"color\":\"#34C759\""), lateSnapshot)
+            assertFalse(lateSnapshot.contains("\"color\":\"#FF6B35\""), lateSnapshot)
+        } finally {
+            browser.abort()
+            observer.abort()
+            late.abort()
             runCatching { running.server.stop() }
         }
     }
