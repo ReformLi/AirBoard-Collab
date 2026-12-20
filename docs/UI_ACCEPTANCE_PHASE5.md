@@ -212,5 +212,15 @@
 - **反馈**：编辑模式下主悬浮按钮（展开态）眼睛图标 + 实心 `accent` 底过于突兀；改用已有资源 `composeApp/src/main/res/drawable/ic_overlay_main.xml`（24×24、1.8 描边、圆头圆角三横线），配色改为与普通可点击按钮一致。
 - **改动**（仅 Android `OverlayToolbarView.kt` + 注释 + 文档，PC 未动）：
   - `render()`：展开态（`isDrawing`）主按钮图标 `ic_overlay_eye` → `ic_overlay_main`，底色实心 `accent` → `COLOR_BUTTON`（`#1F232C`），图标色 `onAccent` → `COLOR_TEXT`（`#F5F7FA`）；折叠态保持铅笔 + `#1F232C` 底 + `accent` 图标；移除不再使用的 `COLOR_ON_ACCENT` 常量；点击行为与 tooltip 文案（编辑/观看）不变。
-  - 同步 `UI_DESIGN.md` 1.5.5 / 2.6 / 2.7 差异表 / 组件清单、`DEVICE_TEST_CHECKLIST.md` 8.3 与第 10 节；2.7 差异表明确标注 PC 仍为 `EYE` + 实心 `accent`（待用户确认是否同步）。
+  - 同步 `UI_DESIGN.md` 1.5.5 / 2.6 / 2.7 差异表 / 组件清单、`DEVICE_TEST_CHECKLIST.md` 8.3 与第 10 节；当时 2.7 差异表标注 PC 仍为 `EYE` + 实心 `accent`（待用户确认，已于组 10 同步，见第 12 节）。
 - **Android 真机验证**（华为 1080×2160 / density 480 / Android 9）：折叠态橙色铅笔（`screenshots/group9/01`）；点主按钮展开后为白色三横线 + 普通深灰按钮底，与其余按钮一致、无突兀橙色块（`02`、`02_crop`）；再次点主按钮折叠回铅笔（`03`）；`logcat` 无 `FATAL EXCEPTION`。
+
+## 12. 组 10 后续修订（2026-12-20，PC 端同步编辑态主按钮图标与配色）
+
+- **反馈**：PC 端也同步组 9 的编辑态主按钮修改——展开态主按钮换成与 `ic_overlay_main.xml` 同源的三横线图标，去掉实心 `accent` 底，改为与普通可点击按钮同色。
+- **改动**（`DesktopOverlayIcons.kt` / `DesktopOverlayToolbarView.kt` / `DesktopOverlayUiTest.kt` + 文档）：
+  - `DesktopOverlayIcons` 新增 `MAIN` 枚举与 `paintMain()`：以 `Rectangle2D.Double(2,5.5/10.5/15.5,20,2)` + 1.5 描边复刻 `composeApp/src/main/res/drawable/ic_overlay_main.xml` 的三条横线路径；`EYE` 保留为历史枚举不再使用。
+  - `DesktopOverlayToolbarView.paintButton()` 移除 `filledAccent` 与 `ON_ACCENT`：展开态主按钮底色 `#1F232C`、图标 `TEXT` `#F5F7FA`（与其余普通按钮同色）；折叠态保持 `#1F232C` 底 + `ACCENT` 铅笔；`iconOf(TOGGLE_PANEL, expanded)` 由 `EYE` 改为 `MAIN`。悬停/按下、拖动、tooltip 文案与点击行为均不变。
+  - 新增单测 `expandedMainButtonUsesNormalButtonColorAndThreeLineIcon`（渲染到 `BufferedImage` 断言主按钮底色与普通按钮一致、三横线为 `text` 白色且有深色间隙、折叠态保留 `accent` 铅笔）；同步 `UI_DESIGN.md` 1.5.5 / 2.6 / 2.7 差异表与组件清单、`DEVICE_TEST_CHECKLIST.md` 第 11 节。
+- **Windows 真机验证**（2560×1600 / 150% DPI）：开启共享与置顶批注层后，折叠态为普通深灰底 + 橙色铅笔（`screenshots/group10/01`）；点主按钮展开后主按钮为白色三横线 + 普通深灰底，无突兀实心橙色块，其余 6 键、画笔高亮与清空入口不变（`02_expanded_main_icon.png`、`02_full_screen_expanded.png`）；再次点击折叠回铅笔（`03`）；强停应用，未执行 git / 打包。
+- **自动化验证**：`desktopTest --rerun-tasks --offline` **143 项全通过**（新增 1 项）；`AIRBOARD_RUN_REGRESSION=1` 全量 143 项全通过、回归 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`；`:composeApp:assembleDebug --offline` 成功。

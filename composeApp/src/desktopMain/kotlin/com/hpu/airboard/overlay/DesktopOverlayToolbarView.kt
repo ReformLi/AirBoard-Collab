@@ -55,7 +55,7 @@ internal interface DesktopOverlayToolbarListener {
  * - 默认折叠只显示主按钮（54×48），展开显示全部 7 个按钮（54×294）；按钮 44×38、间距 3、内边距 5
  *   （组 7 紧凑化，原 68×60 / 348、按钮 52×44、间距 4、内边距 8）；
  * - 面板底色 #0E1014 90% + 1px #2A2F3A 描边 + 圆角 12，整体 alpha 固定 90%；
- * - 主按钮：折叠态铅笔图标于 #1F232C 底 + accent 图标；展开态眼睛图标于实心 accent 底 + onAccent 图标；
+ * - 主按钮：折叠态铅笔图标于 #1F232C 底 + accent 图标；展开态三横线图标（MAIN，与 Android `ic_overlay_main` 同源）于普通按钮底 #1F232C + text 图标（与普通可点击按钮同色，不用实心 accent）；
  * - 工具单选（编辑模式下必有且只有一个高亮，默认画笔）；选中 accentSoft 底 + accent 图标；
  * - 撤销无可撤销笔画时禁用（opacity 0.38 且不响应点击）；清空位于末尾（Secondary 底 + danger 图标）；
  * - 图标由 [DesktopOverlayIcons] 以 Graphics2D 自绘（24×24、1.8 描边、圆头圆角，与 Android 矢量图同源）。
@@ -104,7 +104,6 @@ internal class DesktopOverlayToolbarView(
         private val TEXT = Color(0xF5, 0xF7, 0xFA)
         private val ACCENT = Color(0xFF, 0x6B, 0x35)
         private val ACCENT_SOFT = Color(0xFF, 0x6B, 0x35, 0x24)
-        private val ON_ACCENT = Color(0x1A, 0x0F, 0x0A)
         private val HOVER_BG = Color(0x26, 0x2B, 0x36)
         private val PRESSED_BG = Color(0x3A, 0x41, 0x50)
         private val DANGER = Color(0xF2, 0x5A, 0x5A)
@@ -430,23 +429,21 @@ internal class DesktopOverlayToolbarView(
         val action = ACTIONS[index]
         val expanded = drawState.panelExpanded
         val isMain = action == DesktopToolbarAction.TOGGLE_PANEL
-        val filledAccent = isMain && expanded
         val selected = isSelected(action)
         val disabled = !isActionEnabled(index)
         val hovered = !disabled && hoveredIndex == index
         val pressed = !disabled && pressedIndex == index
 
+        // 展开态主按钮与普通可点击按钮同色（surfaceRaised 底 + text 图标），不用实心 accent
         val background = when {
-            filledAccent -> ACCENT
             selected -> ACCENT_SOFT
             pressed -> PRESSED_BG
             hovered -> HOVER_BG
             else -> BUTTON_BG
         }
         val foreground = when {
-            filledAccent -> ON_ACCENT
             selected -> ACCENT
-            isMain -> ACCENT
+            isMain && !expanded -> ACCENT
             action == DesktopToolbarAction.CLEAR -> DANGER
             else -> TEXT
         }
@@ -479,7 +476,7 @@ internal class DesktopOverlayToolbarView(
 
     private fun iconOf(action: DesktopToolbarAction, expanded: Boolean): DesktopOverlayIcon = when (action) {
         DesktopToolbarAction.TOGGLE_PANEL ->
-            if (expanded) DesktopOverlayIcon.EYE else DesktopOverlayIcon.PENCIL
+            if (expanded) DesktopOverlayIcon.MAIN else DesktopOverlayIcon.PENCIL
         DesktopToolbarAction.TOOL_PEN -> DesktopOverlayIcon.PEN
         DesktopToolbarAction.TOOL_RECT -> DesktopOverlayIcon.RECT
         DesktopToolbarAction.TOOL_ARROW -> DesktopOverlayIcon.ARROW

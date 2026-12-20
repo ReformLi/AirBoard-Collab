@@ -12,6 +12,7 @@ import java.awt.geom.Rectangle2D
 internal enum class DesktopOverlayIcon {
     PENCIL,
     EYE,
+    MAIN,
     PEN,
     RECT,
     ARROW,
@@ -25,8 +26,9 @@ internal enum class DesktopOverlayIcon {
  *
  * 规格与 Android 矢量图一致：24×24 viewport、描边 1.8、圆头（CAP_ROUND）、圆角（JOIN_ROUND）。
  * 调用方传入逻辑坐标下的左上角（画布已按 `scale` 放大），图标颜色由 [color] 指定。
- * 路径数据与 `composeApp/src/androidMain/res/drawable/ic_overlay_*.xml` 保持同源；
- * CLEAR 为 PC 端末尾“清空”按钮新增的垃圾桶图标（Android 清空入口在设置弹框内，无独立图标）。
+ * 路径数据与 `composeApp/src/androidMain/res/drawable/ic_overlay_*.xml`（含 `src/main/res/drawable/ic_overlay_main.xml`）保持同源；
+ * CLEAR 为 PC 端末尾“清空”按钮新增的垃圾桶图标（Android 清空入口在设置弹框内，无独立图标）；
+ * EYE 为历史保留图标，组 10 起 PC 展开态主按钮改用 MAIN 三横线（与 Android 组 9 一致）。
  */
 internal object DesktopOverlayIcons {
 
@@ -36,6 +38,9 @@ internal object DesktopOverlayIcons {
     /** 描边宽度（逻辑像素，与 Android VectorDrawable 的 strokeWidth 1.8 一致）。 */
     const val STROKE_WIDTH: Float = 1.8f
 
+    /** `ic_overlay_main.xml` 三横线图标的描边宽度（与该资源 strokeWidth 1.5 一致）。 */
+    private const val MAIN_STROKE_WIDTH: Float = 1.5f
+
     /** 在 [left] / [top] 为左上角的 24×24 逻辑区域内绘制 [icon]。 */
     fun paint(g2: Graphics2D, icon: DesktopOverlayIcon, left: Float, top: Float, color: Color) {
         val previousColor = g2.color
@@ -44,10 +49,12 @@ internal object DesktopOverlayIcons {
         try {
             g.translate(left.toDouble(), top.toDouble())
             g.color = color
-            g.stroke = BasicStroke(STROKE_WIDTH, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            val strokeWidth = if (icon == DesktopOverlayIcon.MAIN) MAIN_STROKE_WIDTH else STROKE_WIDTH
+            g.stroke = BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             when (icon) {
                 DesktopOverlayIcon.PENCIL -> paintPencil(g)
                 DesktopOverlayIcon.EYE -> paintEye(g)
+                DesktopOverlayIcon.MAIN -> paintMain(g)
                 DesktopOverlayIcon.PEN -> paintPen(g)
                 DesktopOverlayIcon.RECT -> paintRect(g)
                 DesktopOverlayIcon.ARROW -> paintArrow(g)
@@ -95,6 +102,14 @@ internal object DesktopOverlayIcons {
         g.draw(lens)
         // 瞳孔：M12,9 A3,3 0 1,1 12,15 A3,3 0 1,1 12,9 Z
         g.draw(Ellipse2D.Double(9.0, 9.0, 6.0, 6.0))
+    }
+
+    private fun paintMain(g: Graphics2D) {
+        // 与 composeApp/src/main/res/drawable/ic_overlay_main.xml 同源：
+        // M2,15.5v2h20v-2L2,15.5z M2,10.5v2h20v-2L2,10.5z M2,5.5v2h20v-2L2,5.5z（1.5 描边）
+        g.draw(Rectangle2D.Double(2.0, 15.5, 20.0, 2.0))
+        g.draw(Rectangle2D.Double(2.0, 10.5, 20.0, 2.0))
+        g.draw(Rectangle2D.Double(2.0, 5.5, 20.0, 2.0))
     }
 
     private fun paintPen(g: Graphics2D) {

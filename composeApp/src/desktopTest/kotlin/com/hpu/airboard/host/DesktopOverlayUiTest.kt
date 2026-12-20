@@ -6,6 +6,7 @@ import com.hpu.airboard.overlay.DesktopToolbarAction
 import com.hpu.airboard.protocol.Tool
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.image.BufferedImage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -341,6 +342,69 @@ class DesktopOverlayUiTest {
         // 索引 0 固定为主按钮（TOGGLE_PANEL），拖动仅允许从该按钮触发
         assertEquals(7, DesktopOverlayToolbarView.ACTIONS.size)
         assertEquals(DesktopToolbarAction.TOGGLE_PANEL, DesktopOverlayToolbarView.ACTIONS.first())
+    }
+
+    @Test
+    fun expandedMainButtonUsesNormalButtonColorAndThreeLineIcon() {
+        // 组 10：PC 展开态主按钮与 Android 组 9 一致——普通深灰底 + 白色三横线（MAIN），不再实心 accent + 眼睛
+        fun isDarkButton(rgb: Int): Boolean {
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            return r < 80 && g < 80 && b < 100 && b > r
+        }
+        fun isWhiteIcon(rgb: Int): Boolean {
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            return r > 200 && g > 200 && b > 200
+        }
+
+        val collapsed = DesktopOverlayToolbarView().apply {
+            render(FloatingOverlayDrawState(panelExpanded = false))
+            setSize(54, 48)
+        }
+        val collapsedImage = BufferedImage(54, 48, BufferedImage.TYPE_INT_ARGB)
+        collapsed.paint(collapsedImage.graphics)
+        // 折叠态保持普通深灰底 + 橙色铅笔
+        assertTrue(isDarkButton(collapsedImage.getRGB(8, 8)), "折叠态主按钮应为 surfaceRaised 深灰底")
+        assertTrue(
+            (0 until 48).any { y ->
+                (0 until 54).any { x ->
+                    val r = (collapsedImage.getRGB(x, y) shr 16) and 0xFF
+                    val g = (collapsedImage.getRGB(x, y) shr 8) and 0xFF
+                    val b = collapsedImage.getRGB(x, y) and 0xFF
+                    r > 200 && g in 70..150 && b < 100
+                }
+            },
+            "折叠态主按钮应保留 accent 铅笔图标",
+        )
+
+        val expanded = DesktopOverlayToolbarView().apply {
+            render(FloatingOverlayDrawState(panelExpanded = true, tool = Tool.PEN))
+            setSize(54, 294)
+        }
+        val expandedImage = BufferedImage(54, 294, BufferedImage.TYPE_INT_ARGB)
+        expanded.paint(expandedImage.graphics)
+        // 主按钮角落（无图标处）与下方普通按钮同色，均非实心 #FF6B35
+        val mainCorner = expandedImage.getRGB(8, 8)
+        assertTrue(isDarkButton(mainCorner), "展开态主按钮不得为实心 accent")
+        // 与未选中的普通按钮（索引 2“矩形”，y=87..125）同色；索引 1“画笔”默认选中为 accentSoft 故不比较
+        assertEquals(mainCorner, expandedImage.getRGB(8, 90), "展开态主按钮与普通按钮底色一致")
+        // 三横线路径与 ic_overlay_main.xml 同源：三条 20×2 矩形描边 1.5，矩形上下边缘 y = 5.5/7.5、10.5/12.5、15.5/17.5
+        // 按钮内图标左上角 (15, 12)，取每条线的上边缘采样
+        val iconLeft = 15
+        val iconTop = 12
+        for (lineY in listOf(5, 10, 15)) {
+            assertTrue(
+                isWhiteIcon(expandedImage.getRGB(iconLeft + 12, iconTop + lineY)),
+                "三横线第 $lineY 行应为 text 白色",
+            )
+        }
+        // 线与线之间（icon y = 9，介于两条描边之间）明显暗于线条，确保是三条分离的横线
+        val gapRgb = expandedImage.getRGB(iconLeft + 12, iconTop + 9)
+        assertFalse(isWhiteIcon(gapRgb))
+        assertTrue(((gapRgb shr 16) and 0xFF) < 120, "线与线之间应为深色间隙")
     }
 
     @Test

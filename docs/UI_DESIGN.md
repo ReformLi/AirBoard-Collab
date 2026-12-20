@@ -115,7 +115,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 用途 | Android 资源 | PC 枚举 | 说明 |
 | --- | --- | --- | --- |
 | 主按钮 · 折叠态 | `ic_overlay_pencil` | `PENCIL` | 铅笔图标，表示“进入编辑” |
-| 主按钮 · 展开态 | `ic_overlay_main`（组 9 起） | `EYE` | Android：三横线（折叠/回到观看）；PC：眼睛图标（未跟随组 9，见 2.7 差异表） |
+| 主按钮 · 展开态 | `ic_overlay_main`（组 9 起） | `MAIN`（组 10 起） | 两端统一：三横线（折叠/回到观看）；`EYE` 仅作历史保留枚举 |
 | 画笔工具 | `ic_overlay_pen` | `PEN` | 画笔/钢笔笔尖 |
 | 矩形工具 | `ic_overlay_rect` | `RECT` | 空心矩形 |
 | 箭头工具 | `ic_overlay_arrow` | `ARROW` | 右上斜箭头 |
@@ -124,7 +124,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 设置 | `ic_overlay_settings` | —（PC 无设置入口） | 齿轮 |
 | 清空 | —（Android 清空在设置弹框内为文字按钮） | `CLEAR` | 垃圾桶（盖 + 提手 + 桶身 + 两条内竖线），PC 工具栏末尾专用 |
 
-> 9 个 Android 图标（铅笔/主按钮三横线/画笔/矩形/箭头/橡皮/撤销/设置，以及历史保留的 `ic_overlay_eye`）全部为 VectorDrawable、`fillColor="#00000000"`、`strokeWidth="1.8"`、`strokeLineCap="round"`、`strokeLineJoin="round"`；PC 用 `Path2D / Arc2D / Ellipse2D / Rectangle2D` 复刻同源 path（含 `CLEAR` 与仅 PC 使用的 `EYE`）。
+> 9 个 Android 图标（铅笔/主按钮三横线/画笔/矩形/箭头/橡皮/撤销/设置，以及历史保留的 `ic_overlay_eye`）全部为 VectorDrawable、`fillColor="#00000000"`、`strokeLineCap="round"`、`strokeLineJoin="round"`（除 `ic_overlay_main` 为 1.5 描边外均为 1.8）；PC 用 `Path2D / Arc2D / Ellipse2D / Rectangle2D` 复刻同源 path（含 `CLEAR`；`EYE` 已由 `MAIN` 替代，仅作历史保留）。
 
 ### 1.6 输入框（配对码）
 
@@ -295,9 +295,9 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 
 - **形态（与 Android 2.6 一致，组 7 紧凑化）**：竖排，面板宽 **54 逻辑像素**（内边距 5 + 按钮 44 + 内边距 5）、高度动态（折叠 **48** / 展开 **294** = 7 按钮 × 38 + 6 间距 × 3 + 上下内边距 10），按钮 **44×38 逻辑像素**、间距 3、面板圆角 12、按钮圆角 8（组 4–6 原尺寸 68 / 60 / 348、按钮 52×44、间距 4、内边距 8、圆角 14 / 10 已随 Android 组 6 一并废弃）；实现为 AWT 自绘 `JWindow`（`DesktopOverlayToolbarView`，不可聚焦 `focusableWindowState=false`，与置顶层同一套 AWT 绘制，避免 Compose 透明窗口在 Windows 强制 `alpha=1` 阻止穿透），默认停靠所选共享屏右下角（右 12 / 下 72）。
 - **缩放适配**：逻辑尺寸与右 12 / 下 72 边距按生效缩放因子等比放大——`desktopOverlayToolbarScale` 取 `defaultTransform.scaleX`（1.0 / 1.5 / 2.0…），**上限 1.5**，且展开面板面积不超过屏幕约 **30%**（超出时收缩，不低于 1.0），避免 4K / 高缩放屏按钮过小或面板过大。
-- **展开态按钮顺序（自上而下）**：主按钮（折叠=铅笔 / 展开=眼睛，点击同步切换折叠⇄展开 + 非编辑⇄编辑）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → **清空（末尾，撤销下面）**；折叠态只显示主按钮（54×48）。
-- **视觉令牌**：面板 `#0E1014` 90% + 1px `#2A2F3A` + 圆角 12，**整体 alpha 固定 90%**（无透明度设置）；按钮默认 `#1F232C` 底 + `text` 图标、圆角 8；主按钮折叠态 `surfaceRaised` 底 + `accent` 铅笔、展开态实心 `accent` 底 + `onAccent` 眼睛；工具选中 `accentSoft` 底 + `accent` 图标（单选，默认画笔，点已选中无变化）；悬停 `#262B36`、按下 `#3A4150`；**清空**为 Secondary 底（`#1F232C`）+ Danger 垃圾桶图标（`#F25A5A`），不做整块红底；**撤销**在“自己（`clientId = desktop-overlay`）无已完成笔画（finished）”时禁用——整按钮 `opacity ×0.38` 且不响应点击（数据来自本地 StrokeSnapshot）。
-- **图标**：`DesktopOverlayIcons` 以 AWT `Graphics2D` 自绘（24×24、1.8 描边、圆头圆角），与 Android 矢量图标视觉一致；`CLEAR` 为 PC 独有的垃圾桶图标（见 1.5.5）。
+- **展开态按钮顺序（自上而下）**：主按钮（折叠=铅笔 / 展开=三横线 `MAIN`，点击同步切换折叠⇄展开 + 非编辑⇄编辑）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → **清空（末尾，撤销下面）**；折叠态只显示主按钮（54×48）。
+- **视觉令牌**：面板 `#0E1014` 90% + 1px `#2A2F3A` + 圆角 12，**整体 alpha 固定 90%**（无透明度设置）；按钮默认 `#1F232C` 底 + `text` 图标、圆角 8；主按钮折叠态 `surfaceRaised` 底 + `accent` 铅笔、展开态 `surfaceRaised` 底 + `text` 三横线（与普通可点击按钮同色，组 10 起不再用实心 `accent`）；工具选中 `accentSoft` 底 + `accent` 图标（单选，默认画笔，点已选中无变化）；悬停 `#262B36`、按下 `#3A4150`；**清空**为 Secondary 底（`#1F232C`）+ Danger 垃圾桶图标（`#F25A5A`），不做整块红底；**撤销**在“自己（`clientId = desktop-overlay`）无已完成笔画（finished）”时禁用——整按钮 `opacity ×0.38` 且不响应点击（数据来自本地 StrokeSnapshot）。
+- **图标**：`DesktopOverlayIcons` 以 AWT `Graphics2D` 自绘（24×24、1.8 描边、`MAIN` 1.5 描边、圆头圆角），与 Android 矢量图标视觉一致；`CLEAR` 为 PC 独有的垃圾桶图标（见 1.5.5）。
 
 **与 Android 2.6 的差异**：
 
@@ -309,7 +309,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | 设置弹框 | 有“设置”按钮 → 2.9 设置弹框（颜色/大小/透明度/清空） | **无设置弹框**：颜色固定红 `#FF3B30`、线宽固定 4、面板透明度固定 90%（未来以 hover 二级子框提供调整入口） |
 | 清空入口 | 设置弹框内“清空图层” | 工具栏末尾“清空”按钮（撤销下方），点击弹二次确认 |
 | 图标/文字 | VectorDrawable 矢量图标 | Graphics2D 自绘同源路径 |
-| 展开态主按钮视觉（组 9） | `ic_overlay_main` 三横线 + `surfaceRaised` 底 + `text` 图标（与普通按钮同色） | 仍为 `EYE` 眼睛 + 实心 `accent` 底 + `onAccent` 图标（未跟随组 9，待确认是否同步） |
+| 展开态主按钮视觉（组 9 / 组 10） | `ic_overlay_main` 三横线 + `surfaceRaised` 底 + `text` 图标（与普通按钮同色） | `MAIN` 三横线 + `#1F232C` 底 + `text` 图标（组 10 起与 Android 同步，不再用实心 `accent` + `EYE`） |
 | 位置持久化 | SharedPreferences `edge` + `y_ratio`（主按钮/面板顶边） | `java.util.prefs` 左缘 x + 顶边 y 千分比 |
 
 **拖动与手势**：
@@ -555,7 +555,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 | `Stage` | 浏览器画面区 | 按帧比例居中；`radiusMd`、1px 边框 | — | 无画面：遮罩 + 占位图标 + “发起端已连接，等待画面…”；断线：额外显示“连接已断开，正在重连…” | 503 显示“发起端尚未输出画面”，不显示裸错误码；网络错误退避重试 |
 | `PermissionChip` | 浏览器顶栏 | 允许：`accentSoft` + `accent` 字；禁止：`warning` 底+字 | 无交互 | — | — |
 | `OverlayToolbar`（Android） | 悬浮批注层竖排工具栏（2.6） | 折叠 54×48 仅主按钮；展开 54×294 共 7 键；面板 `#0E1014` 90% + `border` + 圆角 12；按钮 44×38 圆角 8 `#1F232C` | 工具选中 `accentSoft` + `accent`；主按钮折叠 `accent` 铅笔 / 展开 `text` 三横线（`ic_overlay_main`，普通按钮同色）；非主按钮长按显示 Toast tooltip；仅主按钮按住直接拖动（无长按）并吸附左右 | 撤销无可撤销笔画 `opacity 0.38` 且不可点；面板整体透明度由设置控制（默认 90%） | 不适用 |
-| `DesktopOverlayToolbar`（PC） | 置顶层 AWT 竖排工具栏（2.7） | 同 Android 54×48 / 294 几何 × scale（上限 1.5、占屏 ≤30%），圆角 12/8；无设置键，末尾清空键（Secondary 底 + Danger 垃圾桶图标） | 悬停 `#262B36`、按下 `#3A4150`；悬停 450ms 自绘气泡 tooltip；仅主按钮按住直接拖动（不吸附） | 撤销禁用整键 ×0.38 且不响应；无设置弹框，颜色/线宽/透明度固定 | 不适用 |
+| `DesktopOverlayToolbar`（PC） | 置顶层 AWT 竖排工具栏（2.7） | 同 Android 54×48 / 294 几何 × scale（上限 1.5、占屏 ≤30%），圆角 12/8；主按钮折叠 `accent` 铅笔 / 展开 `text` 三横线（`MAIN`，普通按钮同色）；无设置键，末尾清空键（Secondary 底 + Danger 垃圾桶图标） | 悬停 `#262B36`、按下 `#3A4150`；悬停 450ms 自绘气泡 tooltip；仅主按钮按住直接拖动（不吸附） | 撤销禁用整键 ×0.38 且不响应；无设置弹框，颜色/线宽/透明度固定 | 不适用 |
 | `OverlaySettingsDialog`（Android） | 悬浮工具栏“设置”按钮（2.9） | 全屏 `overlay` 遮罩 + 居中卡片 `surface`/圆角 16/1px `border`/内边距 20/宽 `min(360dp, 屏宽−40dp)`；色块 6 色一行、大小 2/4/8、透明度滑块 30–100%（步进 5%）、清空图层按钮 | 选中色块外环 / 档位 `accentSoft`+`accent`+1px 35% 描边 / 滑块 `accent` | 卡片内切换清空确认视图；“取消”返回设置、“确认清空”执行并关闭 | 点遮罩/返回键关闭；点卡片内不关闭 |
 | `OverlayConfirmDialog`（PC 清空确认） | 置顶工具栏“清空”按钮（2.7） | 全屏遮罩 `rgba(8,10,14,0.82)` + 居中卡片 340×140 逻辑像素/圆角 16/`surface`/1px `border`/内边距 24；文案 15 粗体居中；取消（Secondary）+ 确认清空（Danger） | 按钮悬停提亮、手型光标 | 遮罩覆盖工具栏使其不可点 | 取消/遮罩/Esc 取消；确认清空执行并关闭；卡片空白不关闭 |
 | `TooltipBubble`（PC） | 置顶工具栏悬停提示（2.7） | 独立不可聚焦 `JWindow`；`#171A21` 约 95% + 1px `border` + 圆角 8 + 12 号字；左侧优先（不足转右侧），与按钮垂直居中 | 悬停 450ms 出现，切按钮重新计时 | — | 按下/拖动/离开/折叠展开立即隐藏 |
