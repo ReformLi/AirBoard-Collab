@@ -22,6 +22,15 @@ import java.awt.image.BufferedImage
 import javax.swing.JPanel
 import kotlin.math.roundToInt
 
+/** 置顶层画布输入回调：子框显示期间指针移到画布 / 按下开始作画前通知宿主。 */
+internal interface DesktopOverlayInputListener {
+    /** 指针在画布窗口上移动 / 进入（屏幕坐标）；宿主据此判断是否仍处于按钮↔子框转移通道。 */
+    fun onOverlayPointerMoved(screenX: Int, screenY: Int)
+
+    /** 即将开始新笔画前调用：宿主先收起仍显示的 hover 子框，确保子框消失后才开始作画。 */
+    fun onBeforeStrokeStart()
+}
+
 /** 置顶层笔画输入回调（与 Android 悬浮层 `OverlayStrokeListener` 语义一致）。 */
 internal interface DesktopOverlayStrokeListener {
     fun onStrokeStart(tool: Tool, lineWidth: Int, point: Point)
@@ -41,6 +50,7 @@ internal interface DesktopOverlayStrokeListener {
 internal class DesktopOverlayView : JPanel() {
 
     var strokeListener: DesktopOverlayStrokeListener? = null
+    var inputListener: DesktopOverlayInputListener? = null
 
     private var snapshot: StrokeSnapshot = StrokeSnapshot(emptyList(), 0L)
     private var drawingMode: Boolean = false
@@ -57,8 +67,10 @@ internal class DesktopOverlayView : JPanel() {
         addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) = handlePress(e)
             override fun mouseReleased(e: MouseEvent) = handleRelease(e)
+            override fun mouseEntered(e: MouseEvent) = notifyPointerMoved(e)
         })
         addMouseMotionListener(object : MouseAdapter() {
+            override fun mouseMoved(e: MouseEvent) = notifyPointerMoved(e)
             override fun mouseDragged(e: MouseEvent) = handleDrag(e)
         })
     }
@@ -99,9 +111,15 @@ internal class DesktopOverlayView : JPanel() {
         if (point != null) strokeListener?.onStrokeEnd(point)
     }
 
+    private fun notifyPointerMoved(e: MouseEvent) {
+        inputListener?.onOverlayPointerMoved(e.xOnScreen, e.yOnScreen)
+    }
+
     private fun handlePress(e: MouseEvent) {
         if (!drawingMode || e.button != MouseEvent.BUTTON1) return
         val point = normalized(e) ?: return
+        // 子框仍显示时先同步收起子框，确保“子框消失后才确定配置并开始作画”
+        inputListener?.onBeforeStrokeStart()
         activeStroke = true
         lastSentPoint = point
         strokeListener?.onStrokeStart(tool, lineWidth, point)

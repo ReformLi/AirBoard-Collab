@@ -224,3 +224,55 @@
   - 新增单测 `expandedMainButtonUsesNormalButtonColorAndThreeLineIcon`（渲染到 `BufferedImage` 断言主按钮底色与普通按钮一致、三横线为 `text` 白色且有深色间隙、折叠态保留 `accent` 铅笔）；同步 `UI_DESIGN.md` 1.5.5 / 2.6 / 2.7 差异表与组件清单、`DEVICE_TEST_CHECKLIST.md` 第 11 节。
 - **Windows 真机验证**（2560×1600 / 150% DPI）：开启共享与置顶批注层后，折叠态为普通深灰底 + 橙色铅笔（`screenshots/group10/01`）；点主按钮展开后主按钮为白色三横线 + 普通深灰底，无突兀实心橙色块，其余 6 键、画笔高亮与清空入口不变（`02_expanded_main_icon.png`、`02_full_screen_expanded.png`）；再次点击折叠回铅笔（`03`）；强停应用，未执行 git / 打包。
 - **自动化验证**：`desktopTest --rerun-tasks --offline` **143 项全通过**（新增 1 项）；`AIRBOARD_RUN_REGRESSION=1` 全量 143 项全通过、回归 `✓ 全部通过：8 项` 与 `✓ 全部通过：14 项`；`:composeApp:assembleDebug --offline` 成功。
+
+## 13. 组 11：PC 端 hover 二级子框（颜色 / 线宽选择）
+
+- **范围**：仅 `desktopMain` + `desktopTest` + PC 文档；不改 Android / 浏览器 / 协议 / commonMain 逻辑与构建配置，不引入新依赖。
+- **文件清单**：
+  - 新增 `desktopMain/host/DesktopOverlayHoverUi.kt`（约 135 行）：`DesktopOverlayHoverState`、hover 触发/隐藏判定、子框尺寸/动态选侧/夹取纯函数、颜色/线宽持久化解析。
+  - 新增 `desktopMain/overlay/DesktopOverlayHoverSubPanel.kt`（约 260 行）：AWT 自绘子框视图（6 色圆块 + 选中外环、2/4/8 线宽档位 + 圆点示意与数字、橡皮仅线宽行、点击回调、整体 90% alpha、按 scale 缩放）。
+  - 新增 `desktopMain/overlay/DesktopOverlaySettingsStore.kt`（约 35 行）：`java.util.prefs` 同节点 `com/hpu/airboard/desktop-overlay`，键 `stroke_color` / `stroke_line_width`。
+  - 修改 `desktopMain/overlay/DesktopOverlayToolbarView.kt`（+约 25 行）：`DesktopOverlayToolbarListener.onHoverToolChanged`、`setHoveredIndex` 统一上报 4 工具 hover、开放 `buttonRectFor` 与 `scaleFactor`。
+  - 修改 `desktopMain/overlay/DesktopFloatingOverlay.kt`（+约 195 行）：子框 `JWindow` 生命周期、280ms 开/关定时器、动态选侧定位、非工具按钮/拖动/折叠/隐藏时关闭、颜色/线宽状态与 `submitLocalDrawStart` / `applyState` 联动。
+  - 新增 `desktopTest/host/DesktopOverlayHoverUiTest.kt`（6 项）、`desktopTest/host/DesktopOverlayHoverSubPanelTest.kt`（2 项）。
+  - 文档：`UI_DESIGN.md` 2.7、`DEVICE_TEST_CHECKLIST.md` 第 11 节。
+- **关键决策**：
+  - **hover 检测 = 方案 A（事件）**：工具栏 `mouseMoved/mouseExited` 经 `setHoveredIndex` 上报 4 工具 hover，子框 `mouseEntered/mouseExited` 取消/重启关闭定时器；比 `MouseInfo` 轮询更实时、无全局定时器开销。
+  - **时序**：工具按钮进入 280ms 后打开；离开按钮/子框启动 280ms 关闭；进入子框取消关闭；点击色块/线宽保持打开；拖动、折叠、撤销/清空/主按钮点击、隐藏/关闭立即关闭。
+  - **窗口方案**：与工具栏一致的独立不可聚焦 `alwaysOnTop` 透明 `JWindow`，与工具栏并排不重叠（间距 `6 × scale`），按工具栏中心与屏幕中心比较选侧（左半→右、右半→左），垂直对齐触发按钮并夹取在共享屏内（支持负原点副屏）。
+  - **持久化**：`java.util.prefs` 复用 `com/hpu/airboard/desktop-overlay` 节点，键 `stroke_color`（`#RRGGBB`）、`stroke_line_width`（2/4/8）；非法颜色回退 `STROKE_COLOR_UI_DEFAULT` `#FF3B30`（与 Android `FloatingOverlaySettings.parseStored` 一致，而非协议 accent `#FF6B35`），非法线宽回退 4。
+- **自动化验证**：`desktopTest --rerun-tasks --offline` **151 项全通过**（143 + 8 新增）；`AIRBOARD_RUN_REGRESSION=1` 基础 8 项 + `--edges` 14 项通过；`:composeApp:assembleDebug --offline` 成功。
+- **Windows 真机验证**（2560×1600 / 150% DPI）：
+  - 展开工具栏 → 悬停画笔 280ms 弹出子框（6 色 + 3 档，选中蓝 + 4），工具按钮 tooltip 不再与子框重叠（`screenshots/group11/01`）；
+  - 点绿 → 点蓝 → 点线宽 8，每次点击后子框均保持打开且选中环/高亮即时更新（`02`、`03`）；鼠标离开按钮与子框 280ms 后子框关闭；
+  - 画一笔为蓝色粗线，首页“标注预览 1 笔”，WS 观察者收到 `draw_relay start {"color":"#007AFF","lineWidth":8,"clientId":"desktop-overlay","strokeId":"desktop-overlay-4"}`（`05`、`18`）；
+  - 悬停矩形后从按钮跨越空白区滑入子框，子框不消失（`06`、`07`）；悬停橡皮仅显示线宽行、宽度自适应收窄（`08`）；悬停撤销 / 清空 / 主按钮不弹出子框（`09_*`）；
+  - 拖动工具栏到左半 → 子框弹在右侧（`10`、`11`）；拖到右半 → 弹在左侧（`01`、`03`）；靠顶时子框夹取在屏内不出屏（`12`、`13`）；拖动工具栏时子框隐藏；
+  - 关闭再开启置顶批注层 → 蓝色与线宽 8 保持选中（`15`–`17`），`java.util.prefs` 键 `stroke_color` / `stroke_line_width` 已落盘；折叠态子框隐藏；控制台无异常（仅 SLF4J 无 provider 警告）。
+  - 实测中发现并修复两处细节：① 指针从按钮进入子框时 `hoverTool=null` 导致颜色行误隐藏 → 增加 `subPanelTool` 作为子框工具来源；② 450ms 工具按钮 tooltip 与子框重叠 → 子框显示期间抑制工具按钮 tooltip。
+- **与 UI_DESIGN.md 偏差**：无（仅按本批要求更新 2.7 节与验收清单；另按实测增加 tooltip 抑制细节，见 2.7 tooltip 说明）。
+- **待确认项**：是否项目收尾；未执行 git / 打包，测试后已强停应用。
+
+## 14. 组 12：PC hover 子框转移保持 / 多次选择 / 子框消失后作画
+
+- **范围**：仅 `desktopMain` + `desktopTest` + PC 文档；不改 Android / 浏览器 / 协议 / commonMain 与构建配置，不引入新依赖。
+- **问题根因**：
+  1. 子框显示期间画布仍可开始新笔画，缺少“子框消失后才作画”的门槛；
+  2. 保活只依赖 280ms 关闭定时器 + 子框 `mouseEntered`，指针慢速穿越按钮↔子框空白区时子框可能提前关闭；
+  3. `applyState()` 对已显示窗口重复 `isVisible = true`，选择线宽等触发状态刷新时会把全屏置顶层抬到子框之上：子框看似仍显示，但点击被画布截获并直接落笔，也无法在子框上连续选择多项。
+- **文件清单**：
+  - `desktopMain/host/DesktopOverlayHoverUi.kt`：新增 `desktopOverlayHoverTriggerButtonBounds`、`desktopOverlayHoverTransferZoneContains`（触发按钮与子框并集矩形通道判定）。
+  - `desktopMain/overlay/DesktopOverlayView.kt`：新增 `DesktopOverlayInputListener`；`mouseMoved/mouseEntered` 上报屏幕坐标；`mousePressed` 开始新笔画前调用 `onBeforeStrokeStart()` 同步收起子框。
+  - `desktopMain/overlay/DesktopFloatingOverlay.kt`：记录触发按钮屏幕矩形；画布指针移出转移通道立即 `hideSubPanel()`、通道内取消关闭定时器；关闭定时器到期用 `MouseInfo` 复核是否仍在通道/子框；`applyState()` 仅在可见性真正变化时设置窗口可见性，子框可见时保持最前；开始新笔画前强制隐藏子框。
+  - `desktopTest/host/DesktopOverlayHoverUiTest.kt`：新增 3 项（左右侧触发按钮↔子框通道判定含负坐标副屏、画布外判定、连续多次选择保持子框打开并应用最新配置）。
+  - 文档：`UI_DESIGN.md` 2.7 / 差异表 / 组件清单、`DEVICE_TEST_CHECKLIST.md` 第 11 节；新增 `screenshots/group12/00–08`。
+- **自动化验证**：`desktopTest --rerun-tasks --offline` **154 项全通过**（151 + 3 新增）；`AIRBOARD_RUN_REGRESSION=1` 基础 8 项 + `--edges` 14 项通过；`:composeApp:assembleDebug --offline` 成功。
+- **Windows 真机验证**（2560×1600 / 150% DPI，修复后重启应用）：
+  - 画笔子框连续点击线宽 8 → 绿 → 线宽 2 → 蓝 → 线宽 8：子框持续打开、各项选中态正确、无任何点击穿透或误落笔（`group12/00`、`01`）；
+  - 矩形子框选绿 + 线宽 4 保持打开（`02`）；
+  - 离开子框到画布时子框立即收起（`03`），再拖动绘制出生效的蓝色粗线（`04`）；
+  - 矩形子框选绿 + 4 后立刻移入画布按下拖动：子框先收起，随后绘制绿色 4 号细线（`08`）；
+  - 橡皮子框只显示线宽行且可连续选择（`05`）；
+  - 工具栏拖到屏幕左半后子框弹在右侧，慢速停顿穿越空白通道不消失，连续选择黄 + 线宽 4 保持打开（`06`、`07`）；撤销 / 清空 / 主按钮悬停不弹出子框；控制台无异常，验证后强停应用，未执行 git / 打包。
+- **与 UI_DESIGN.md 偏差**：无（仅按本轮反馈更新 2.7、差异表与检查清单）。
+- **待确认项**：是否项目收尾。

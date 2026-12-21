@@ -4,11 +4,21 @@ import com.hpu.airboard.core.AppConfig
 import com.hpu.airboard.core.StrokeSnapshot
 import com.hpu.airboard.host.AirBoardController
 import com.hpu.airboard.host.DESKTOP_OVERLAY_CLEAR_CONFIRM_MESSAGE
+import com.hpu.airboard.host.DESKTOP_OVERLAY_HOVER_CLOSE_DELAY_MS
+import com.hpu.airboard.host.DESKTOP_OVERLAY_HOVER_OPEN_DELAY_MS
+import com.hpu.airboard.host.DESKTOP_OVERLAY_SUBPANEL_GAP
+import com.hpu.airboard.host.DesktopOverlayHoverState
 import com.hpu.airboard.host.DesktopScreenInfo
 import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.FloatingOverlayMode
 import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.desktopOverlayBounds
+import com.hpu.airboard.host.desktopOverlayHoverShouldShow
+import com.hpu.airboard.host.desktopOverlayHoverToolForAction
+import com.hpu.airboard.host.desktopOverlayHoverTransferZoneContains
+import com.hpu.airboard.host.desktopOverlayHoverTriggerButtonBounds
+import com.hpu.airboard.host.desktopOverlaySubPanelBounds
+import com.hpu.airboard.host.desktopOverlaySubPanelSize
 import com.hpu.airboard.host.desktopOverlayToolbarAnchorRatio
 import com.hpu.airboard.host.desktopOverlayToolbarBoundsFromAnchorRatio
 import com.hpu.airboard.host.desktopOverlayToolbarClamp
@@ -37,9 +47,12 @@ import java.awt.GraphicsDevice
 import java.awt.GraphicsEnvironment
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
+import java.awt.MouseInfo
 import java.awt.Rectangle
 import java.awt.event.KeyEvent
 import javax.swing.JWindow
+import javax.swing.Timer
+import kotlin.math.roundToInt
 
 /** PC 桌面置顶批注层状态（首页入口卡片展示与交互 + 工具栏状态）。 */
 internal data class DesktopFloatingOverlayState(
@@ -54,12 +67,21 @@ internal data class DesktopFloatingOverlayState(
      * `panelExpanded` 为单一真源，派生 `mode / isDrawing / isCollapsed`；工具单选、撤销可用性）。
      */
     val draw: FloatingOverlayDrawState = FloatingOverlayDrawState(),
+    /** 工具按钮 hover 二级子框状态 + 当前画笔颜色 / 线宽（桌面端由 java.util.prefs 持久化）。 */
+    val hover: DesktopOverlayHoverState = DesktopOverlayHoverState(),
     /** 最近一次操作失败/被拒绝的提示（显示在入口卡片，成功操作后清除）。 */
     val message: String? = null,
 ) {
     val mode: FloatingOverlayMode get() = draw.mode
     val tool: Tool get() = draw.tool
-    val lineWidth: Int get() = draw.lineWidth
+    /** 当前新笔画颜色（来自持久化的画笔设置，不再是固定默认红）。 */
+    val color: String get() = hover.color
+    /** 当前新笔画线宽（来自持久化的画笔设置，不再是固定 4；与 [draw.lineWidth] 同步）。 */
+    val lineWidth: Int get() = hover.lineWidth
+    /** 当前悬停的工具按钮（null = 无）。 */
+    val hoverTool: Tool? get() = hover.hoverTool
+    /** 二级子框是否显示。 */
+    val subPanelVisible: Boolean get() = hover.subPanelVisible
     /** 是否存在自己（clientId=desktop-overlay）的已完成笔画；无时撤销按钮禁用（规范 2.7 / Q7）。 */
     val canUndo: Boolean get() = draw.canUndo
     /** 悬浮框是否展开（默认折叠，只显示主按钮）；展开 ⇔ 编辑 / 绘制模式。 */
@@ -82,7 +104,8 @@ internal data class DesktopFloatingOverlayState(
  *   （下方空间不足时上移到恰好放得下，此后以新顶边为准），仅主按钮按住直接拖动（移动超过 8 逻辑像素、
  *   无需长按、不吸附），松手停当前位置并持久化（java.util.prefs）；
  *   清空按钮点击后弹出轻量 AWT 二次确认弹框（遮罩 + 卡片），确认才调用 `submitLocalClear`；
- *   颜色固定 `STROKE_COLOR_UI_DEFAULT`（#FF3B30 红）、大小固定 4、面板 alpha 固定 90%（PC 设置入口后续提供）；
+ *   hover 二级子框（画笔 / 矩形 / 箭头 6 色 + 2/4/8 线宽，橡皮仅线宽）提供颜色 / 线宽设置，
+ *   与位置共用 `java.util.prefs` 持久化，面板 alpha 固定 90%；
  * - 渲染：订阅 `AirBoardController.strokes`，按 [FloatingOverlayRefresh] 30fps 节流整层重绘；
  * - 本地提交：固定 `clientId = AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID`，走
  *   `AirBoardController.submitLocalDraw*`（与浏览器 / Android 悬浮层同一 StrokeStore + 广播语义）；
@@ -99,6 +122,13 @@ internal object DesktopFloatingOverlay {
     private var overlayView: DesktopOverlayView? = null
     private var toolbarWindow: JWindow? = null
     private var toolbarView: DesktopOverlayToolbarView? = null
+    /** hover 二级子框（独立不可聚焦 JWindow，与工具栏并排不重叠；同一时刻最多一个）。 */
+    private var subPanelWindow: JWindow? = null
+    private var subPanelView: DesktopOverlayHoverSubPanel? = null
+    private var hoverOpenTimer: Timer? = null
+    private var hoverCloseTimer: Timer? = null
+    /** 触发当前 hover 子框的工具按钮（屏幕坐标矩形；用于判定指针是否处于“按钮 ↔ 子框”转移通道）。 */
+    private var subPanelTriggerBounds: Rectangle? = null
     private var controller: AirBoardController? = null
 
     /** 工具栏当前生效的缩放因子（attach 时按 Q10 计算并缓存，用于尺寸 / 拖动阈值 / 弹框缩放）。 */
@@ -127,7 +157,9 @@ internal object DesktopFloatingOverlay {
     private val toolbarListener = object : DesktopOverlayToolbarListener {
         override fun onAction(action: DesktopToolbarAction) = handleToolbarAction(action)
 
-        override fun onDragStart() = Unit
+        override fun onHoverToolChanged(tool: Tool?) = handleHoverToolChanged(tool)
+
+        override fun onDragStart() = hideSubPanel()
 
         override fun onDragMove(deltaX: Int, deltaY: Int) = moveToolbarBy(deltaX, deltaY)
 
@@ -235,17 +267,22 @@ internal object DesktopFloatingOverlay {
         lastDrawMs = 0L
         overlayScreenBounds = Rectangle(bounds)
 
+        val storedSettings = DesktopOverlaySettingsStore.load()
+        val initialHover = DesktopOverlayHoverState(
+            color = storedSettings.first,
+            lineWidth = storedSettings.second,
+        )
         val view = DesktopOverlayView()
         view.strokeListener = object : DesktopOverlayStrokeListener {
             override fun onStrokeStart(tool: Tool, lineWidth: Int, point: Point) {
-                // PC 端本地笔画颜色固定为 UI 默认红（#FF3B30），与 Android 一致；
+                // PC 端本地笔画颜色 / 线宽取自持久化的 hover 子框设置；
                 // DesktopOverlayView 按 BoardStrokeRenderer 规划产物的 colorArgb 着色
                 controller.submitLocalDrawStart(
                     AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID,
                     tool,
                     lineWidth,
                     point,
-                    AppConfig.STROKE_COLOR_UI_DEFAULT,
+                    _state.value.color,
                 )
             }
 
@@ -256,6 +293,11 @@ internal object DesktopFloatingOverlay {
             override fun onStrokeEnd(point: Point) {
                 controller.submitLocalDrawEnd(point)
             }
+        }
+        view.inputListener = object : DesktopOverlayInputListener {
+            override fun onOverlayPointerMoved(screenX: Int, screenY: Int) = handleOverlayPointerMoved(screenX, screenY)
+
+            override fun onBeforeStrokeStart() = hideSubPanelForStrokeStart()
         }
 
         val window = JWindow()
@@ -268,8 +310,8 @@ internal object DesktopFloatingOverlay {
         // Q10 / P6：生效缩放因子不超过 1.5 且面板占屏面积 ≤ 约 30%，边距与尺寸随同一因子放大
         val scale = desktopOverlayToolbarScale(screenScaleFactor(bounds), bounds)
         toolbarScale = scale
-        // 默认折叠（只显示主按钮），状态机与 Android 共用 FloatingOverlayDrawState
-        val initialDraw = FloatingOverlayDrawState()
+        // 默认折叠（只显示主按钮），状态机与 Android 共用 FloatingOverlayDrawState；线宽取持久化设置
+        val initialDraw = FloatingOverlayDrawState().selectLineWidth(initialHover.lineWidth)
         val toolbar = DesktopOverlayToolbarView(scale, toolbarListener).apply {
             render(initialDraw)
         }
@@ -295,6 +337,22 @@ internal object DesktopFloatingOverlay {
         toolbarWin.bounds = toolbarBounds
         toolbarWin.contentPane = toolbar
 
+        // hover 二级子框（独立不可聚焦 JWindow，初始隐藏；与工具栏并排不重叠）
+        val subPanelListener = object : DesktopOverlayHoverSubPanelListener {
+            override fun onSelectColor(color: String) = selectStrokeColor(color)
+            override fun onSelectLineWidth(lineWidth: Int) = selectStrokeLineWidth(lineWidth)
+            override fun onPointerEnter() = cancelHoverClose()
+            override fun onPointerExit() = handleSubPanelPointerExit()
+        }
+        val subPanel = DesktopOverlayHoverSubPanel(scale, subPanelListener)
+        val subWin = JWindow().apply {
+            background = Color(0, 0, 0, 0)
+            isAlwaysOnTop = true
+            focusableWindowState = false
+            contentPane = subPanel
+            isVisible = false
+        }
+
         window.isVisible = true
         toolbarWin.isVisible = true
         toolbarWin.toFront()
@@ -303,6 +361,8 @@ internal object DesktopFloatingOverlay {
         overlayView = view
         toolbarWindow = toolbarWin
         toolbarView = toolbar
+        subPanelWindow = subWin
+        subPanelView = subPanel
 
         _state.update {
             it.copy(
@@ -310,6 +370,7 @@ internal object DesktopFloatingOverlay {
                 hidden = false,
                 message = null,
                 draw = initialDraw,
+                hover = initialHover,
             )
         }
         applyState()
@@ -356,6 +417,8 @@ internal object DesktopFloatingOverlay {
     }
 
     private fun handleToolbarAction(action: DesktopToolbarAction) {
+        // 主按钮 / 撤销 / 清空不触发 hover 子框；点击这些按钮时若子框打开则隐藏
+        if (desktopOverlayHoverToolForAction(action) == null) hideSubPanel()
         when (action) {
             DesktopToolbarAction.TOGGLE_PANEL -> togglePanel()
             DesktopToolbarAction.TOOL_PEN -> selectTool(Tool.PEN)
@@ -384,6 +447,196 @@ internal object DesktopFloatingOverlay {
         if (!_state.value.attached) return
         _state.update { it.copy(draw = it.draw.selectTool(tool)) }
         applyState()
+    }
+
+    // ------------------------------------------------------------------------
+    // hover 二级子框：280ms 延迟打开 / 延迟关闭 + 动态选侧 + 设置持久化
+    // ------------------------------------------------------------------------
+
+    /** 工具栏悬停工具变化（仅画笔/矩形/箭头/橡皮有值）；非工具按钮或离开传 null。 */
+    private fun handleHoverToolChanged(tool: Tool?) {
+        val current = _state.value
+        if (!current.attached || current.hidden || !current.draw.panelExpanded) return
+        stopHoverTimers()
+        if (tool != null && desktopOverlayHoverShouldShow(tool, expanded = true, dragging = false)) {
+            val sameToolVisible = current.subPanelVisible && current.hoverTool == tool
+            _state.update {
+                it.copy(
+                    hover = it.hover.copy(
+                        hoverTool = tool,
+                        subPanelTool = tool,
+                        subPanelHovered = false,
+                    ),
+                )
+            }
+            when {
+                sameToolVisible -> Unit // 同一工具且子框已显示：保持打开
+                current.subPanelVisible -> showSubPanelNow() // 从另一工具切换：直接刷新内容与位置，不闪烁
+                else -> {
+                    hoverOpenTimer = Timer(DESKTOP_OVERLAY_HOVER_OPEN_DELAY_MS) { showSubPanelNow() }.apply {
+                        isRepeats = false
+                        start()
+                    }
+                }
+            }
+        } else {
+            _state.update { it.copy(hover = it.hover.copy(hoverTool = null)) }
+            if (current.subPanelVisible && !current.hover.subPanelHovered) scheduleHideSubPanel()
+        }
+    }
+
+    /** 指针进入子框：取消关闭定时器，避免鼠标穿越工具栏与子框间空白区时子框消失。 */
+    private fun cancelHoverClose() {
+        hoverCloseTimer?.stop()
+        hoverCloseTimer = null
+        _state.update { it.copy(hover = it.hover.copy(subPanelHovered = true)) }
+    }
+
+    /** 指针离开子框：若已不在工具按钮上，延迟关闭。 */
+    private fun handleSubPanelPointerExit() {
+        _state.update { it.copy(hover = it.hover.copy(subPanelHovered = false)) }
+        val current = _state.value
+        if (current.hoverTool == null && current.subPanelVisible) scheduleHideSubPanel()
+    }
+
+    /**
+     * 指针在置顶画布上移动 / 进入时的处理：
+     * - 仍在“触发按钮 ↔ 子框”转移通道内：取消关闭定时器，子框保持打开（允许慢速或斜线穿越空白区）；
+     * - 移到通道外的画布：立即收起子框（配置确认；之后按下/拖动才开始作画）。
+     */
+    private fun handleOverlayPointerMoved(screenX: Int, screenY: Int) {
+        val current = _state.value
+        if (!current.attached || current.hidden || !current.hover.subPanelVisible) return
+        val trigger = subPanelTriggerBounds ?: return
+        val sub = subPanelWindow?.bounds ?: return
+        if (desktopOverlayHoverTransferZoneContains(screenX, screenY, trigger, sub)) {
+            hoverCloseTimer?.stop()
+            hoverCloseTimer = null
+        } else {
+            hideSubPanel()
+        }
+    }
+
+    /** 开始新笔画前强制收起子框：先让子框消失，再开始作画（由 [DesktopOverlayView] 在 mousePressed 中调用）。 */
+    private fun hideSubPanelForStrokeStart() {
+        if (_state.value.hover.subPanelVisible) hideSubPanel()
+    }
+
+    /** 启动延迟关闭（留 280ms 供鼠标在按钮与子框间移动；到期若指针仍在通道/子框内则保留）。 */
+    private fun scheduleHideSubPanel() {
+        hoverOpenTimer?.stop()
+        hoverOpenTimer = null
+        hoverCloseTimer?.stop()
+        hoverCloseTimer = Timer(DESKTOP_OVERLAY_HOVER_CLOSE_DELAY_MS) { hideSubPanelIfPointerLeft() }.apply {
+            isRepeats = false
+            start()
+        }
+    }
+
+    /** 延迟结束时的兜底判断：指针若仍处于按钮↔子框通道或子框内（事件丢失/慢速移动）则暂不关闭。 */
+    private fun hideSubPanelIfPointerLeft() {
+        val current = _state.value
+        if (!current.attached || current.hidden || !current.hover.subPanelVisible) return
+        val trigger = subPanelTriggerBounds
+        val sub = subPanelWindow?.bounds
+        val pointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+        if (trigger != null && sub != null && pointer != null &&
+            desktopOverlayHoverTransferZoneContains(pointer.x, pointer.y, trigger, sub)
+        ) {
+            return
+        }
+        hideSubPanel()
+    }
+
+    /** 按当前工具栏位置与触发按钮矩形定位并显示子框。 */
+    private fun showSubPanelNow() {
+        stopHoverTimers()
+        val current = _state.value
+        val toolbar = toolbarView ?: return
+        val toolbarWin = toolbarWindow ?: return
+        val subPanel = subPanelView ?: return
+        val subWin = subPanelWindow ?: return
+        val screen = overlayScreenBounds ?: return
+        val hoverTool = current.hover.subPanelTool ?: current.hoverTool ?: return
+        if (!current.attached || current.hidden || !current.draw.panelExpanded) return
+        val action = when (hoverTool) {
+            Tool.PEN -> DesktopToolbarAction.TOOL_PEN
+            Tool.RECT -> DesktopToolbarAction.TOOL_RECT
+            Tool.ARROW -> DesktopToolbarAction.TOOL_ARROW
+            Tool.ERASER -> DesktopToolbarAction.TOOL_ERASER
+            else -> return
+        }
+        val logicalRect = toolbar.buttonRectFor(action) ?: return
+        val s = toolbar.scaleFactor
+        val buttonRect = Rectangle(
+            (logicalRect.x * s).roundToInt(),
+            (logicalRect.y * s).roundToInt(),
+            (logicalRect.width * s).roundToInt(),
+            (logicalRect.height * s).roundToInt(),
+        )
+        val showColorRow = hoverTool != Tool.ERASER
+        subPanel.render(showColorRow, current.color, current.lineWidth)
+        val size = desktopOverlaySubPanelSize(showColorRow, s)
+        subPanelTriggerBounds = desktopOverlayHoverTriggerButtonBounds(toolbarWin.bounds, buttonRect)
+        subWin.bounds = desktopOverlaySubPanelBounds(
+            toolbarBounds = toolbarWin.bounds,
+            buttonRect = buttonRect,
+            screenBounds = screen,
+            subPanelWidth = size.width,
+            subPanelHeight = size.height,
+            gap = (DESKTOP_OVERLAY_SUBPANEL_GAP * s).roundToInt(),
+        )
+        subWin.isVisible = true
+        subWin.toFront()
+        toolbar.isSubPanelVisible = true
+        toolbar.cancelTooltip()
+        _state.update { it.copy(hover = it.hover.copy(subPanelVisible = true)) }
+    }
+
+    /** 立即隐藏子框（折叠 / 拖动 / 离开转移通道并移入画布 / 点击非工具按钮 / 隐藏或关闭置顶层）。 */
+    private fun hideSubPanel() {
+        stopHoverTimers()
+        subPanelTriggerBounds = null
+        subPanelWindow?.isVisible = false
+        toolbarView?.isSubPanelVisible = false
+        _state.update {
+            it.copy(
+                hover = it.hover.copy(
+                    hoverTool = null,
+                    subPanelTool = null,
+                    subPanelHovered = false,
+                    subPanelVisible = false,
+                ),
+            )
+        }
+    }
+
+    private fun stopHoverTimers() {
+        hoverOpenTimer?.stop()
+        hoverOpenTimer = null
+        hoverCloseTimer?.stop()
+        hoverCloseTimer = null
+    }
+
+    /** 选择画笔颜色：立即生效于新笔画，子框保持打开并持久化。 */
+    private fun selectStrokeColor(raw: String) {
+        val current = _state.value
+        val updated = current.hover.withColor(raw)
+        if (updated == current.hover) return
+        _state.update { it.copy(hover = updated) }
+        DesktopOverlaySettingsStore.save(updated.color, updated.lineWidth)
+        subPanelView?.render(updated.showColorRow, updated.color, updated.lineWidth)
+    }
+
+    /** 选择线宽：同步 [FloatingOverlayDrawState] 与本地笔画宽度，子框保持打开并持久化。 */
+    private fun selectStrokeLineWidth(width: Int) {
+        val current = _state.value
+        val updated = current.hover.withLineWidth(width)
+        if (updated == current.hover) return
+        _state.update { it.copy(hover = updated, draw = current.draw.selectLineWidth(width)) }
+        DesktopOverlaySettingsStore.save(updated.color, updated.lineWidth)
+        applyState()
+        subPanelView?.render(updated.showColorRow, updated.color, updated.lineWidth)
     }
 
     /** 清空按钮：先弹轻量二次确认弹框，确认后才执行 [performClear]；取消则返回原界面。 */
@@ -438,6 +691,7 @@ internal object DesktopFloatingOverlay {
             toolbarHeight = bounds.height,
         )
         if (target.x != bounds.x || target.y != bounds.y) {
+            hideSubPanel() // 拖动工具栏时隐藏 hover 子框
             window.bounds = Rectangle(target.x, target.y, bounds.width, bounds.height)
         }
     }
@@ -479,17 +733,24 @@ internal object DesktopFloatingOverlay {
         val draw = current.draw
         val view = overlayView
         view?.setTool(draw.tool)
-        view?.setLineWidth(draw.lineWidth)
+        view?.setLineWidth(current.lineWidth)
         view?.setDrawingMode(draw.mode == FloatingOverlayMode.DRAWING)
 
         val visible = current.attached && !current.hidden
-        overlayWindow?.isVisible = visible
-        toolbarWindow?.isVisible = visible
+        // 仅在可见性真正变化时才设置，避免对已显示窗口重复 isVisible=true 触发窗口重排/置前，
+        // 把全屏置顶层抬到 hover 子框之上（导致子框仍可见却收不到点击、点击穿透直接开始作画）。
+        val overlayWin = overlayWindow
+        if (overlayWin != null && overlayWin.isVisible != visible) overlayWin.isVisible = visible
+        val toolbarWin = toolbarWindow
+        if (toolbarWin != null && toolbarWin.isVisible != visible) toolbarWin.isVisible = visible
         val toolbar = toolbarView
         if (toolbar != null) {
             toolbar.render(draw)
             syncToolbarWindowBounds(toolbar, draw.panelExpanded)
         }
+        if (!visible || !draw.panelExpanded) hideSubPanel()
+        // 子框显示期间始终保持在置顶层与工具栏之上（独立非聚焦窗口，避免任何重排改变层级）
+        if (visible && _state.value.hover.subPanelVisible) subPanelWindow?.toFront()
         if (!visible) dismissConfirmDialog()
         // Q9：仅置顶层可见且处于绘制模式时注册全局 Esc 拦截；其余情况不安装（不拦截任何键）
         if (visible && current.mode == FloatingOverlayMode.DRAWING) {
@@ -542,17 +803,23 @@ internal object DesktopFloatingOverlay {
         lifecycleJob?.cancel()
         lifecycleJob = null
         removeEscapeDispatcher()
+        stopHoverTimers()
+        subPanelTriggerBounds = null
         dismissConfirmDialog()
+        subPanelWindow?.isVisible = false
 
         // 退出前以最后采样点收尾进行中笔画，避免悬挂
         overlayView?.finishActiveGesture()
 
         val window = overlayWindow
         val toolbar = toolbarWindow
+        val subPanel = subPanelWindow
         overlayWindow = null
         overlayView = null
         toolbarWindow = null
         toolbarView = null
+        subPanelWindow = null
+        subPanelView = null
         controller = null
         toolbarScale = 1f
         overlayScreenBounds = null
@@ -567,12 +834,17 @@ internal object DesktopFloatingOverlay {
             toolbar?.isVisible = false
             toolbar?.dispose()
         }
+        runCatching {
+            subPanel?.isVisible = false
+            subPanel?.dispose()
+        }
 
         _state.update {
             it.copy(
                 attached = false,
                 hidden = false,
                 draw = FloatingOverlayDrawState(),
+                hover = DesktopOverlayHoverState(),
                 message = null,
             )
         }

@@ -4,7 +4,9 @@ import com.hpu.airboard.host.DESKTOP_OVERLAY_TOOLBAR_DRAG_THRESHOLD
 import com.hpu.airboard.host.DESKTOP_OVERLAY_TOOLBAR_PANEL_ALPHA
 import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.desktopOverlayModeLabel
+import com.hpu.airboard.host.desktopOverlayHoverToolForAction
 import com.hpu.airboard.host.desktopOverlayToolbarExceedsDragThreshold
+import com.hpu.airboard.protocol.Tool
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -33,9 +35,12 @@ internal enum class DesktopToolbarAction {
     CLEAR,
 }
 
-/** PC 工具栏交互回调（点击动作 + 拖动生命周期；拖动由宿主窗口按增量移动，不吸附）。 */
+/** PC 工具栏交互回调（点击动作 + 拖动生命周期 + hover 工具变化；拖动由宿主窗口按增量移动，不吸附）。 */
 internal interface DesktopOverlayToolbarListener {
     fun onAction(action: DesktopToolbarAction)
+
+    /** 悬停工具按钮变化（仅画笔/矩形/箭头/橡皮返回对应 [Tool]，其他按钮或离开为 null；用于二级子框）。 */
+    fun onHoverToolChanged(tool: Tool?) = Unit
 
     /** 指针移动超过阈值，进入拖动（宿主随后会收到 [onDragMove]）。 */
     fun onDragStart()
@@ -50,7 +55,7 @@ internal interface DesktopOverlayToolbarListener {
 /**
  * PC 桌面置顶批注层的悬浮工具栏（AWT 自绘，独立 `JWindow`；组 4 重写为竖排形态，组 7 紧凑化 + 仅主按钮拖动）。
  *
- * 与 Android 悬浮工具栏（组 6 / 2.6）结构一致，差异为本批无设置弹框 / 线宽按钮：
+ * 与 Android 悬浮工具栏（组 6 / 2.6）结构一致，颜色 / 线宽改由工具按钮 hover 二级子框提供（无设置弹框）：
  * - 竖排自上而下：主按钮（折叠/展开 + 编辑/观看整合）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空；
  * - 默认折叠只显示主按钮（54×48），展开显示全部 7 个按钮（54×294）；按钮 44×38、间距 3、内边距 5
  *   （组 7 紧凑化，原 68×60 / 348、按钮 52×44、间距 4、内边距 8）；
@@ -177,7 +182,14 @@ internal class DesktopOverlayToolbarView(
 
     private var drawState: FloatingOverlayDrawState = FloatingOverlayDrawState()
     private var hoveredIndex: Int? = null
+    private var reportedHoverTool: Tool? = null
     private var pressedIndex: Int? = null
+
+    /** 当前生效缩放因子（供宿主计算 hover 子框对齐的按钮屏幕矩形）。 */
+    internal val scaleFactor: Float get() = scale
+
+    /** 二级子框显示期间抑制工具按钮 tooltip，避免气泡与子框重叠。 */
+    internal var isSubPanelVisible: Boolean = false
 
     /** 屏幕缩放因子：绘制的图形按该因子放大，保持基准布局比例。 */
     private val scale: Float = if (scaleFactor.isFinite() && scaleFactor > 0f) scaleFactor else 1f
@@ -205,7 +217,7 @@ internal class DesktopOverlayToolbarView(
             override fun mouseExited(e: MouseEvent) {
                 hideTooltip()
                 if (hoveredIndex != null) {
-                    hoveredIndex = null
+                    setHoveredIndex(null)
                     repaint()
                 }
             }
@@ -233,7 +245,7 @@ internal class DesktopOverlayToolbarView(
             // 展开 / 折叠后窗口高度变化（顶边不动、底边移动），指针实际落在哪个按钮已改变：
             // 清空悬停态与 tooltip，等下一次真实鼠标移动重新计算
             pressedIndex = null
-            hoveredIndex = null
+            setHoveredIndex(null)
             hideTooltip()
         }
         revalidate()
@@ -272,13 +284,13 @@ internal class DesktopOverlayToolbarView(
             if (pressedIndex != 0) {
                 // 仅主按钮可拖动：其他按钮 / 面板空白区移动超过阈值只取消本次点击，不移动工具栏
                 pressedIndex = null
-                hoveredIndex = null
+                setHoveredIndex(null)
                 hideTooltip()
                 return
             }
             dragging = true
             pressedIndex = null
-            hoveredIndex = null
+            setHoveredIndex(null)
             hideTooltip()
             listener?.onDragStart()
         }
@@ -320,9 +332,19 @@ internal class DesktopOverlayToolbarView(
     private fun updateHover(x: Int, y: Int) {
         val index = buttonIndexAt(toLogical(x), toLogical(y))
         if (index != hoveredIndex) {
-            hoveredIndex = index
+            setHoveredIndex(index)
             repaint()
             scheduleTooltip()
+        }
+    }
+
+    /** 统一更新悬停索引，并把 4 个工具按钮的 hover 变化通知宿主（用于二级子框）。 */
+    private fun setHoveredIndex(index: Int?) {
+        hoveredIndex = index
+        val tool = index?.let { desktopOverlayHoverToolForAction(ACTIONS[it]) }
+        if (tool != reportedHoverTool) {
+            reportedHoverTool = tool
+            listener?.onHoverToolChanged(tool)
         }
     }
 
@@ -338,6 +360,7 @@ internal class DesktopOverlayToolbarView(
     private fun showTooltipNow() {
         val index = hoveredIndex ?: return
         if (index != tooltipHoveredIndex || pointerDown || dragging) return
+        if (isSubPanelVisible && desktopOverlayHoverToolForAction(ACTIONS[index]) != null) return
         val label = labelOf(index) ?: return
         val bubble = tooltipBubble
         bubble.updateLabel(label)
@@ -368,6 +391,9 @@ internal class DesktopOverlayToolbarView(
             win.isVisible = false
         }
     }
+
+    /** 宿主在显示 hover 二级子框时清除可能已排期的工具按钮 tooltip。 */
+    internal fun cancelTooltip() = hideTooltip()
 
     private fun labelOf(index: Int): String? = when (ACTIONS.getOrNull(index)) {
         DesktopToolbarAction.TOGGLE_PANEL -> desktopOverlayModeLabel(drawState.mode)
@@ -496,6 +522,12 @@ internal class DesktopOverlayToolbarView(
     /** 当前可见按钮索引：折叠态只有主按钮（0），展开态全部 7 个。 */
     private fun visibleIndices(): IntRange =
         if (drawState.panelExpanded) ACTIONS.indices else IntRange(0, 0)
+
+    /** 指定动作按钮在面板内的逻辑矩形（供宿主计算 hover 子框垂直对齐；折叠态子按钮返回 null）。 */
+    internal fun buttonRectFor(action: DesktopToolbarAction): java.awt.Rectangle? {
+        val index = ACTIONS.indexOf(action)
+        return if (index >= 0) buttonRect(index) else null
+    }
 
     /** 单个按钮在面板内的逻辑矩形；索引越界或折叠态子按钮返回 null。 */
     private fun buttonRect(index: Int): java.awt.Rectangle? {
