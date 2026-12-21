@@ -276,3 +276,139 @@
   - 工具栏拖到屏幕左半后子框弹在右侧，慢速停顿穿越空白通道不消失，连续选择黄 + 线宽 4 保持打开（`06`、`07`）；撤销 / 清空 / 主按钮悬停不弹出子框；控制台无异常，验证后强停应用，未执行 git / 打包。
 - **与 UI_DESIGN.md 偏差**：无（仅按本轮反馈更新 2.7、差异表与检查清单）。
 - **待确认项**：是否项目收尾。
+
+## 15. 浏览器端全屏批次（组 1–4：全屏 / 横竖屏锁定 / 全屏悬浮工具栏 / 设置弹框 / 非编辑手势）
+
+- 日期：2026-12-21
+- 范围：浏览器接收端 `web/www/index.html` 新增全屏模式、横竖屏自动锁定、全屏悬浮工具栏、设置弹框与本地持久化、非编辑模式手势与坐标反变换；同步更新 `UI_DESIGN.md` 3.1–3.10 / 1.1 / 1.5.5 / 4 / 4.1 / 5 / 5.1 与 `DEVICE_TEST_CHECKLIST.md` 第 3.1 节 / 第 13 节
+- 性质：组 1–3 仅改 `web/www/index.html`（未改 Android / PC / 协议 / 构建脚本，未引入外部依赖）；**组 4 只改文档与验收截图（另新增 `docs/screenshots/group16/`），未改代码**；未执行 git / 打包命令
+- 结论：**通过（1 项非阻塞差异待确认，见第 4 节 TODO）**。154 项单测全绿、14 项协议回归通过、`assembleDebug` 成功；需求逐项落地并有 Chrome CDP 实测证据；停下等待最终视觉确认
+
+### 15.1 验收基线
+
+| 项目 | 结果 |
+| --- | --- |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **BUILD SUCCESSFUL，154 项全通过，0 失败 / 0 跳过**（本批不改 Kotlin 与测试，数量保持 154） |
+| `AIRBOARD_RUN_REGRESSION=1` 同轮重跑 | `KtorAirBoardServerIntegrationTest` 输出 `✓ 全部通过：8 项`（基础）与 `✓ 全部通过：14 项`（`--edges` 增量），总 154 项全通过 |
+| `:composeApp:assembleDebug --offline` | **BUILD SUCCESSFUL** |
+| 内联脚本语法检查 | 每个子批改前/改后提取 `web/www/index.html` 全部 `<script>` 执行 `node --check` 均通过；页面无外部依赖 |
+| 浏览器实测 | Chrome 159 有界面 + CDP（`--disable-blink-features=UserActivationV2` + 焦点模拟使 `requestFullscreen()` 真实生效；mock WS/fetch/SVG 画面；`Input.dispatchTouchEvent` 模拟双指/单指/双击；`Page.captureScreenshot` 截图）；**全流程 0 条 `console.error` / 未捕获异常** |
+| 文档自检 | `UI_DESIGN.md` 3.1–3.10 / 1.1 / 1.5.5 / 4 / 4.1 / 5 / 5.1 与 `index.html` 实现逐条对照；`DEVICE_TEST_CHECKLIST.md` 第 13 节与实现一致（发现 1 处细微差异，见 15.6） |
+
+### 15.2 文件清单
+
+**代码（组 1–3，已完成并验证）**：
+
+| 组 | 文件 | 变更概要 |
+| --- | --- | --- |
+| 组 1 | `web/www/index.html` | +254 / −0 行（2633 → 2887 行）：顶栏右侧 44×44 全屏图标按钮；`document.documentElement.requestFullscreen()` + `fullscreenchange`（含 webkit/ms 前缀）切换 `.app.is-fullscreen`；全屏隐藏顶栏/底栏、舞台去边距/圆角并铺满；按 `frameAspect` 尝试 `screen.orientation.lock`，失败静默降级；右侧占位悬浮条（横竖屏转换/退出全屏） |
+| 组 2 | `web/www/index.html` | +860 / −34 行（2888 → 3714 行，相对组 1）：替换占位条为竖排折叠/展开全屏悬浮工具栏（主按钮铅笔/眼睛、4 工具单选、撤销、设置、横竖屏转换、分隔线、退出全屏、拖动 8px 阈值 + 200ms 吸附左右、`airboard.overlay.position` 持久化、`@media (max-height:480px)` 紧凑）；设置弹框 `#settingsOverlay`（6 色 / 2·4·8 / 30–100% 步进 5 滑块 / 清空卡片内确认 / × 关闭 / 遮罩/Esc / 焦点陷阱 + inert）与 `airboard.overlay.settings` 持久化；颜色/线宽接入本地笔画与 `draw_start`；`fsPanelExpanded` 单真源同步编辑/非编辑 |
+| 组 3 | `web/www/index.html` | +270 / −9 行（3714 → 3975 行，相对组 2）：`.stage-content` 包裹 `img + canvas` + CSS `translate(tx,ty) scale(s)`；手势路径（仅全屏折叠态：双指中点缩放 1–3x、单指平移、双击 ≤300ms/≤24px 还原 200ms 过渡、捏合抬指续接平移）；平移夹取 `tx∈[W(1−s),0]`；`pointFromEvent` 反变换（scale=1 与原逻辑等价）；进入/退出全屏复位、折叠/展开保留视角；`.board.gesture` 光标 |
+
+**文档与截图（组 4 本组）**：
+
+| 文件 | 变更 |
+| --- | --- |
+| `docs/UI_DESIGN.md` | 3.1 顶栏补全屏按钮、舞台补 `.stage-content`、补全屏态说明；3.3 补全屏隐藏顶栏；3.4 补全屏由悬浮工具栏接管；3.5 补手势模式光标与模式分流/坐标反变换；**新增 3.6 全屏模式、3.7 横竖屏自动锁定、3.8 全屏悬浮工具栏、3.9 设置弹框（对齐 2.9）、3.10 非编辑模式手势**；1.1 `overlay` 用途补浏览器设置弹框；1.5.5 补浏览器悬浮工具栏图标备注（展开态眼睛）；4 补全屏态布局补充；4.1 焦点顺序/焦点陷阱/Escape 补全屏与设置弹框；5 组件清单新增 `FullscreenButton`、`FullscreenToolbar`、`BrowserSettingsDialog` 并补 `ModalOverlay`/`Stage`；5.1 补全屏/横竖屏/工具栏按钮文案与关闭按钮 aria-label |
+| `docs/DEVICE_TEST_CHECKLIST.md` | 3.1 补每组按第 13 节检查与降级说明；**新增第 13 节**（13.1 全屏进入/退出、13.2 横竖屏锁定、13.3 全屏悬浮工具栏、13.4 设置弹框与持久化、13.5 非编辑手势与坐标反变换、13.6 无回归与自动化），共 42 条可勾选项 |
+| `docs/UI_ACCEPTANCE_PHASE5.md` | 新增本节（第 15 节）：验收基线、文件清单、需求对照表、最终验收截图、文档一致性、残留 TODO、目视确认项、收尾建议 |
+| `docs/screenshots/group16/cross_platform_compare.png` | 新增跨端对比合成图（1320×920）：Android 折叠/展开 ↔ PC 折叠/展开 ↔ 浏览器全屏折叠/展开（纯 HTML 拼版 + 无头 Chrome 截图生成，源文件 `cross_platform_compare.html` 供复现） |
+| `docs/screenshots/group16/overview.html` | 新增浏览器端全屏批次总览页（跨端对比 + 四端截图 + 浏览器全屏流程 14 步卡片，引用 group13/14/15 复用截图） |
+| `docs/screenshots/group13` / `group14` / `group15` | 组 1 / 组 2 / 组 3 实测截图（本组复用，未重拍；截图目录按 `.gitignore` 不入库） |
+
+### 15.3 需求对照表（浏览器端全屏批次组 1–4）
+
+| 需求 | 状态 | 实现 / 证据 |
+| --- | --- | --- |
+| 顶栏“全屏”按钮 + 进入全屏 + 请求被拒提示 | ✅ | `#fullscreenBtn` 44×44 四角内联 SVG，不支持 Fullscreen API 时隐藏；`requestFullscreen()` 目标 `documentElement`（弹层留在全屏顶层内）；拒绝/异常 Toast“无法进入全屏”；`group13/01,02`、`group15/01` |
+| 全屏态隐藏顶栏/底部横条、舞台铺满 | ✅ | `.app.is-fullscreen` 隐藏 `.topbar`/`.toolbar`、`.stage-area` 去内边距、`.stage` 去描边/圆角，按 `frameAspect` contain 铺满；桌面 1280×800 → 舞台 1280×720；移动端 390×844 同样验证（`group13/02,06`） |
+| 退出全屏（Esc / 系统返回 / 展开态退出按钮） | ✅ | 浏览器原生 Esc/返回；展开态 `#fsExitBtn`（分隔线下方）；`fullscreenchange` 恢复顶栏/底栏并隐藏工具栏；`group14/10`、`group15/06`；`group13/03` |
+| 横竖屏自动锁定（按画面宽高比、每次重判、失败降级、切换按钮） | ✅ | 进入全屏按 `frameAspect` 调 `screen.orientation.lock`；缺失/拒绝静默降级并禁用 `#fsRotateBtn`（title 说明）；每次进入重置降级标记重判；stub 实测 `lock:landscape → portrait → landscape` + 退出 `unlock`（`group13/04`）；桌面端按钮自动禁用；退出全屏 `unlock` |
+| 全屏悬浮工具栏形态（竖排 9 键 / 折叠展开 / 主按钮整合 / 工具单选 / 撤销禁用 / 设置 / 横竖屏 / 退出全屏） | ✅ | `#fsToolbar` 仅全屏显示；折叠仅主按钮（铅笔 `accent` + `surfaceRaised`），展开眼睛 + 全部按钮；`fsPanelExpanded` 单真源同步编辑/非编辑；工具单选、撤销无笔画禁用、不可绘制禁用；`group14/01,02` |
+| 面板样式与透明度 | ✅ | `rgba(14,16,20,0.90)`、1px border、圆角 14、按钮 52×44、间距 4、内边距 8；整体 `opacity = panelAlpha/100` 默认 0.90；矮视口 `max-height:480px` 压缩按钮 36 高、间距 2、内边距 6（844×390 展开 9 键高 358px 不出屏，`group14/11`） |
+| 拖动 + 吸附左右边缘 + 位置持久化 | ✅ | Pointer Events 拖动 8px 阈值、捕获阶段吞掉拖动后的 click；松手按面板中心吸附最近左右边缘（200ms 过渡）；`localStorage airboard.overlay.position`（`edge`/`yRatio`，非法回退 right/0.5）；折叠/展开保持同侧；CDP 实测左缘 `left=12` 并持久化（`group14/07`），刷新恢复（`group14/09`） |
+| 设置弹框（颜色 6 色 / 大小 2·4·8 / 透明度 30–100% 滑块 / 清空图层） | ✅ | `#settingsOverlay` 居中卡片 `min(360px,100vw−40px)` + `overlay` 遮罩 + 右上角 30×30 圆形 ×；色块 34px 选中 accent 外环；档位 44px；滑块 step 5 实时改变工具栏 opacity；`group14/04` |
+| 清空二次确认（卡片内视图切换） | ✅ | 设置视图 ↔ 确认视图（“清空所有标注？此操作不可撤销”）；取消返回并保留选择；确认清空关闭弹框并发送 `clear_all`，`clear_ack` 后画布为空（像素 0）；`group14/05,08` |
+| 关闭方式与焦点 | ✅ | 遮罩点击、×、Esc 关闭；点卡片内不关闭；背景 inert + 焦点陷阱，关闭回焦“设置”按钮；全屏 + 弹框按 Esc 时浏览器原生同时退出全屏（已实测并在 3.9/4.1 记录）；`group14` CDP 验证 `overlayClickClose`/`escClose` |
+| 设置持久化与校验 | ✅ | `localStorage airboard.overlay.settings`（`{color,lineWidth,panelAlpha}`）；刷新重配对后设置 Ui 与工具栏 opacity 恢复、新笔画仍 `#007AFF/8`；非法存储 `#123456`/`5`/`5` → 红 `#FF3B30`/4/夹取 30%（opacity 0.3）；非法位置回退 right（`group14/09`） |
+| 非编辑手势（双指缩放 1x–3x、单指平移、双击还原） | ✅ | 仅 `fullscreenActive && !fsPanelExpanded`；捏合 80→160 得 `matrix(2,0,0,2,-640,-360)`；偏心中点（cx−200）2x 得 `e=-440,f=-360`；向外夹 3x、向内夹回 1x 归零；单指拖 (−100,−60) 得 `translate(-740,-420)`；双击还原 `transform:none`（200ms 过渡）；手势全程无 draw 消息；`group15/01,02,03,05` |
+| 平移夹取与视觉变换 | ✅ | `.stage-content` 包裹 `img+canvas` 同步变换，舞台 `overflow:hidden` 裁剪；`tx∈[W(1−s),0]`、`ty∈[H(1−s),0]` 始终铺满不留黑边；1x 时 `none`；`group15/02,03` |
+| 坐标反变换（缩放/平移后画标注） | ✅ | `pointFromEvent` 按 `(client−origin−t)/s` 反变换再归一化并 `clamp01`；2x+平移后画线：`draw_start.point=(0.484375,0.493056)`、终点 `(0.5859375,0.576389)` 与逆算期望完全一致；canvas 对应像素区检出红色（红像素 58/采样区）且截图线条位于手指下方（`group15/04`）；s=1 与原逻辑等价 |
+| 模式隔离（编辑态手势禁用 / 非全屏手势不生效 / 切换中断） | ✅ | 展开态双指捏合 transform 不变且发送 `draw_start/draw_move/draw_end`（走绘制）；非全屏双指捏合 transform 保持 `none` 且仍按原行为绘制；折叠⇄展开调用 `cancelViewGesture()` 保留视角；`group15` 结果 |
+| 进入/退出全屏视角复位 | ✅ | 进入/退出全屏均 `resetViewTransform(false)`；2x 时展开→退出全屏后 `transform:none`、顶栏/底栏恢复；重新进入全屏 1x（`group15/06,07`）；离开全屏重进复位；标注不持久化视角 |
+| 弹出配对遮罩时视角复位 | ⚠️ | 当前实现仅 `cancelViewGesture()` 中断手势并关闭设置/清空弹框，**未单独调用 `resetViewTransform`**（退出或重新进入全屏时归零）；与本批组 4 任务书 3.10 文案的细微差异，见 15.6 残留 TODO |
+| 无回归 | ✅ | 154 项单测、8+14 项协议回归、`assembleDebug` 全通过；`node --check` 通过；页面 0 console error |
+
+### 15.4 最终验收截图（浏览器端全流程 + 四端）
+
+总览页：`docs/screenshots/group16/overview.html`（浏览器直接打开）。
+跨端合成图：`docs/screenshots/group16/cross_platform_compare.png`。
+
+| 流程步骤 | 截图（`docs/screenshots/`） | 验证要点 |
+| --- | --- | --- |
+| 非全屏初始 | `group13/01_normal.png`、`group15/00_nonfullscreen.png` | 顶栏右侧全屏按钮；底部横条；舞台 1109×624（带 1px 描边）；手势不生效 |
+| 进入全屏（折叠） | `group13/02_fullscreen.png`、`group14/01_collapsed.png` | 顶栏/底栏隐藏、舞台 1280×720 铺满；仅铅笔主按钮；`lock` 序列验证见 `group13/04` |
+| 全屏展开（编辑） | `group14/02_expanded.png` | 主按钮变眼睛、画笔高亮；工具单选；撤销禁用；9 键竖排 |
+| 设置弹框 / 清空确认 | `group14/04_settings.png`、`group14/05_settings_confirm.png` | 6 色 / 2·4·8 / 滑块 / 清空图层；卡片内切换确认视图 |
+| 选色后笔画 | `group14/06_blue_stroke.png` | 蓝 `#007AFF` + 线宽 8 新笔画生效；`group14/03` 为默认红 `#FF3B30` |
+| 手势 2x 缩放 | `group15/02_2x_pinch.png` | `scale(2)` 以双指中点居中（`e=-640,f=-360`），无 draw 消息 |
+| 平移 | `group15/03_panned.png` | `translate(-740,-420)`，画面仍铺满舞台 |
+| 坐标反变换画标注 | `group15/04_zoomed_annotate.png` | 2x+平移后画线；协议点与逆算一致、canvas 红色像素与视觉位置一致 |
+| 双击还原 | `group15/05_reset_1x.png` | `transform:none`，1x 居中；标注按原归一化位置显示 |
+| 退出全屏 | `group15/06_after_exit.png`、`group14/10_after_exit.png` | 顶栏/底部横条恢复、全屏工具栏隐藏、视角 1x |
+| 重进全屏 / 非全屏捏合 | `group15/07_reenter_1x.png`、`group15/08_nonfullscreen_pinch.png` | 重进从 1x 开始；非全屏捏合不缩放（按原行为画） |
+| 移动端与横屏矮视口 | `group13/05_mobile_normal.png`、`group13/06_mobile_fullscreen.png`、`group14/11_landscape_compact.png` | 移动端 390×844 全屏铺满；844×390 展开 9 键全部在视口内（358px 高） |
+| 跨端对比 | `group16/cross_platform_compare.png` | Android（真机）↔ PC（Windows @1.5x）↔ 浏览器全屏：折叠铅笔 / 展开（三横线 vs 眼睛）并排对照 |
+
+### 15.5 与 `UI_DESIGN.md` 的最终一致性确认（文档自检）
+
+| 规范章节 | 对照实现（`web/www/index.html`） | 结论 |
+| --- | --- | --- |
+| `3.1` 整体结构 | 顶栏右侧 `#fullscreenBtn` 44×44；`.stage-content` 包裹 `#frameImage`/`#board`；全屏隐藏顶栏/底栏（`.app.is-fullscreen .topbar/.toolbar display:none`） | 一致 |
+| `3.2` 配对遮罩 | `showPairingOverlay` 中断手势/关闭设置弹框与清空确认（未单独重置视角，见 15.6）；配对遮罩引用 `overlay` 与 blur 8px | 一致（含已记录差异） |
+| `3.3` 顶栏连接状态 | `onFullscreenChange` 切换顶栏显示；状态机与 `STATUS_META`/`setUiStatus` 未改；全屏下 `stageNotice` 仍显示重连/等待画面 | 一致 |
+| `3.4` 工具栏 | 底部横条非全屏行为未改；全屏态 `.toolbar{display:none}` 由 `#fsToolbar` 接管，工具/撤销/快捷键共享状态 | 一致 |
+| `3.5` 画布与指针反馈 | `onPointerDown/Move` 先判 `gestureModeActive()` 走手势，否则绘制；`pointFromEvent` 反变换；`.board.gesture` 光标；Toast/重连逻辑未改 | 一致 |
+| `3.6` 全屏模式 | `fullscreenSupported`/`requestFullscreenMode`/`exitFullscreenMode`/`onFullscreenChange`/`initFullscreen`；`.app.is-fullscreen` 布局；拒绝 Toast“无法进入全屏”；退出按钮在 `#fsPanel` 底部 | 一致 |
+| `3.7` 横竖屏自动锁定 | `orientationFromFrame`/`tryLockOrientationForFrame`/`lockOrientation`/`unlockOrientation`/`toggleFullscreenOrientation`/`updateFullscreenControls`；`fsOrientationUnavailable` 降级与 title | 一致 |
+| `3.8` 全屏悬浮工具栏 | `#fsToolbar` DOM 顺序与 CSS 令牌（52×44、圆角 14、rgba(14,16,20,.90)、内边距 8、间距 4）；`@media (max-height:480px)` 压缩；`bindFsToolbarDrag` 8px/吸附/200ms；`loadOverlayPosition/saveOverlayPosition/layoutFsToolbar`；`applyPanelAlpha` | 一致 |
+| `3.9` 设置弹框 | `#settingsOverlay`/`#settingsPanel` CSS（宽 min(360px,100vw−40px)、最大高、内边距 20、圆角 radiusLg、× 30×30）、`openSettingsDialog/closeSettingsDialog/openSettingsConfirmView/cancelSettingsConfirmView/confirmSettingsClear`、`onSettingsAlphaInput`、`loadOverlaySettings/saveOverlaySettings` 校验；`onGlobalKeydown` Esc 顺序与焦点陷阱 | 一致 |
+| `3.10` 非编辑模式手势 | `gestureModeActive`、`clampViewTransform`（tx/ty 区间）、`applyViewTransform`、`resetViewTransform`、`startViewPinch`、`onGesturePointerDown/Move/End`（300ms/24px 双击、4px 清除候选、中点缩放）；`pointFromEvent` 反变换；`layoutStage` 后重新夹取 | 一致（配对遮罩处已记录差异） |
+| `1.1` / `1.5.5` | `overlay` 用途补浏览器设置弹框；浏览器悬浮工具栏图标说明（展开态眼睛与 Android/PC 三横线各自独立） | 已同步 |
+| `4` / `4.1` | 断点表下补全屏态布局说明；焦点顺序、焦点陷阱、Escape 行补全屏/设置弹框/退出全屏原生行为 | 已同步 |
+| `5` / `5.1` | 新增 `FullscreenButton`、`FullscreenToolbar`、`BrowserSettingsDialog` 行；`ModalOverlay` 用途补设置弹框、`Stage` 补手势；5.1 补“全屏 / 无法进入全屏 / 切换横竖屏 / 主按钮 aria / 工具栏 title / 关闭按钮 aria-label” | 已同步 |
+| `DEVICE_TEST_CHECKLIST.md` 第 3.1 节、第 13 节 | 13.1–13.6 共 42 条与实现逐项对应；每子批 `node --check`、154 项单测、8+14 回归、`assembleDebug` 写入 13.6 | 已同步 |
+
+**文档自检发现**：
+
+1. 配对遮罩弹出时视角未重置（与组 4 任务书 3.10 的“弹出配对遮罩 → 视角重置 1x 居中”不完全一致）：本组按“不改代码”约束未修改 `index.html`，`UI_DESIGN.md` 3.10 与验收清单按当前实现如实记录（仅中断手势；退出/重进全屏归零），并在下方残留 TODO 列出 1 行修复建议。
+2. 浏览器全屏悬浮工具栏展开态主按钮为**眼睛**（组 2 用户确认造型），与 Android/PC 组 9–10 的三横线不同：已在 1.5.5 与 3.8 明确说明两端独立，不构成矛盾。
+3. `UI_DESIGN.md` 3.4 既有“工具栏”“快捷键”与新增全屏态说明通过“全屏态替换/共享逻辑”衔接，未发现旧描述冲突；3.1 结构图顶栏补充 `⛶`，与 3.6 新按钮一致。
+
+### 15.6 残留 TODO
+
+| 项 | 说明 | 建议时机 |
+| --- | --- | --- |
+| 配对遮罩弹出时重置视角 | 任务书 3.10 要求“弹出配对遮罩 → 视角重置 1x 居中”；当前 `showPairingOverlay` 仅 `cancelViewGesture()`（中断手势）并关闭弹框，未调用 `resetViewTransform(false)`；退出/重新进入全屏与刷新均已归零 | 如需严格对齐：在 `showPairingOverlay` 增 1 行 `resetViewTransform(false);` 并回归 `group15` 用例；本批未改代码，待确认 |
+| Esc 在全屏 + 设置弹框打开时同时退出全屏 | 浏览器原生行为，`preventDefault()` 无法阻止；已在 3.9 / 4.1 / 第 13 节记录；如需避免，只能不在全屏内提供 Esc 关闭或改交互（不推荐） | 保持现状（已文档化） |
+| 桌面端无触屏时无法双指捏合 | 单指拖动平移与双击还原可用鼠标完成；双指缩放需触屏/多点触控设备；触控板捏合默认是浏览器页面缩放，不产生双指 Pointer Events | 设计限制，文档已说明（3.10） |
+| 横竖屏锁定平台差异 | `screen.orientation.lock` 仅部分浏览器全屏支持（Android Chrome 等）；iOS Safari 无 API、桌面 Chrome 拒绝，均静默降级（按钮禁用） | 已按降级验收；发布移动端时真机复测 |
+| 折叠态无显式“退出全屏”按钮 | 退出按钮位于展开面板最底部（组 2 确认布局）；折叠态用 Esc / 系统返回退出全屏 | 设计如此 |
+| 方案 A 已知副作用（既有） | Android / PC 悬浮工具栏会被采入 `/frame.jpg`（`FLAG_SECURE` 会使整屏变黑）；浏览器端全屏工具栏为浏览器自身 UI，不会被采入 | 既有记录，不阻塞 |
+
+### 15.7 需用户目视确认的关键项（最多 5 条）
+
+1. **跨端对比图** `docs/screenshots/group16/cross_platform_compare.png`：Android / PC / 浏览器全屏悬浮工具栏折叠与展开并排（折叠铅笔；展开 Android/PC 三横线、浏览器眼睛；浏览器末尾多分隔线 + 退出全屏）。
+2. **浏览器全屏折叠/展开** `group14/01_collapsed.png`、`group14/02_expanded.png`：面板底色/圆角/按钮尺寸/图标/选中态是否满意；是否接受展开态主按钮为眼睛（与 Android/PC 不同）。
+3. **设置弹框与清空确认** `group14/04_settings.png`、`group14/05_settings_confirm.png`：6 色一行、2/4/8 档位、透明度滑块、右上角 ×、卡片内确认视图是否与 Android 2.9 观感一致。
+4. **缩放后画标注** `group15/02_2x_pinch.png` → `group15/04_zoomed_annotate.png`：2x 捏合 + 平移后画出的红线是否落在手指下方、标注是否随画面缩放/还原。
+5. **横屏矮视口与移动端全屏** `group14/11_landscape_compact.png`、`group13/06_mobile_fullscreen.png`：844×390 展开 9 键是否全部可见、移动端全屏工具栏位置是否合适。
+
+### 15.8 是否建议进入“项目收尾”
+
+**结论：已进入项目收尾（2026-12-21，用户确认按本节建议收尾）。**
+
+- 浏览器端全屏批次 4 组全部完成：全屏 / 横竖屏锁定 / 全屏悬浮工具栏 / 设置弹框与持久化 / 非编辑手势 / 坐标反变换逐项有实现与实测证据；
+- 质量门禁：154 项单测 0 失败、协议回归 8+14 项通过、`assembleDebug` 成功、`node --check` 通过、Chrome 全流程 0 console error；
+- 本组未改任何代码/协议/依赖；1 项非阻塞差异（配对遮罩弹出时未单独重置视角）已如实记录并给出 1 行修复建议，本次收尾**维持现状、暂不补修**，留作后续可选改动；
+- 15.7 的 5 条目视确认点不再阻塞收尾；如后续视觉复核发现问题，可按对应截图与章节定位回归。
