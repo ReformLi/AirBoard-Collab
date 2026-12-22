@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
@@ -889,7 +890,7 @@ private fun CopyChip(
     }
 }
 
-/** 局域网地址行：以「浏览器地址栏」样式呈现完整 URL（协议灰 / 主机强调色）。 */
+/** 局域网地址行：URL 独占一行、无边框，字号随可用宽度自适应（宽屏放大、窄屏缩小，始终单行）。 */
 @Composable
 private fun AddressRow(
     label: String,
@@ -898,7 +899,7 @@ private fun AddressRow(
     highlighted: Boolean,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    // 标签 + 复制按钮同行，地址栏胶囊独占一行：两端一致，长 IP 也不会被挤到省略
+    // 标签 + 复制按钮同行，URL 独占一行：两端一致，宽屏放大、窄屏缩小且始终不换行
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -934,7 +935,6 @@ private fun AddressPill(
     highlighted: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(12.dp)
     val hostColor = when {
         !isUrl -> AirBoardColors.TextMuted
         highlighted -> AirBoardColors.Accent
@@ -948,27 +948,32 @@ private fun AddressPill(
     } else {
         AnnotatedString(value, SpanStyle(color = hostColor))
     }
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(AirBoardColors.SurfaceRaised)
-            .border(
-                width = 1.dp,
-                color = if (highlighted) AirBoardColors.Accent.copy(alpha = 0.38f) else AirBoardColors.Border,
-                shape = shape,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    BoxWithConstraints(modifier = modifier) {
+        // 等宽 ASCII 单字符约 0.62em；按当前可用宽度反推字号，保证 URL 整行显示不换行
+        val availableSp = with(LocalDensity.current) { (maxWidth - 4.dp).toSp().value }
+        val fontSize = addressFontSizeSp(availableSp, value.length * 0.62f).sp
         Text(
             text = text,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.35f,
             fontFamily = FontFamily.Monospace,
+            softWrap = false,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Clip,
         )
     }
+}
+
+/**
+ * 局域网地址字号：宽屏上限 18sp，窄屏按可用宽度 / 文本宽度反推，下限 11sp。
+ *
+ * 等宽字体 ASCII 单字符约 0.62em，[textWidthEm] 传入整行估算宽度（字符数 × 0.62），
+ * 配合 `softWrap = false` 保证网址始终单行完整显示，不会换行。
+ */
+fun addressFontSizeSp(availableWidthSp: Float, textWidthEm: Float): Float {
+    val usable = (availableWidthSp - 4f).coerceAtLeast(0f)
+    val fit = usable / textWidthEm.coerceAtLeast(0.62f)
+    return fit.coerceIn(11f, 18f)
 }
 
 @Composable
