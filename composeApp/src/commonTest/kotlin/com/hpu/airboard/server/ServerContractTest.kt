@@ -85,12 +85,26 @@ class ServerContractTest {
         assertEquals(18080, status.port)
         assertEquals(AppConfig.DEFAULT_PORT, ServerStatus().port)
 
+        assertFalse(server.annotationsHidden.value)
         server.setAllowAnnotation(false)
         assertFalse(server.status.value.allowAnnotation)
+        assertEquals(false, server.annotationsHidden.value)
+
+        // 隐藏批注层：allowAnnotation=false 且 annotationsHidden=true；隐藏期间用户开关不改变可见性
+        server.setAnnotationsHidden(true)
+        assertTrue(server.annotationsHidden.value)
+        assertFalse(server.status.value.allowAnnotation)
+        server.setAllowAnnotation(true)
+        assertFalse(server.status.value.allowAnnotation, "批注层隐藏时有效 allowAnnotation 仍应为 false")
+        // 恢复批注层：回到用户此前设置（true）
+        server.setAnnotationsHidden(false)
+        assertFalse(server.annotationsHidden.value)
+        assertTrue(server.status.value.allowAnnotation)
 
         server.stop()
         assertIs<ServerState.Stopped>(server.state.value)
         assertTrue(server.currentStatus().allowAnnotation) // stop 后恢复默认状态
+        assertFalse(server.annotationsHidden.value)
         assertNull(server.frameCache.latest())
     }
 }

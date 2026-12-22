@@ -1567,6 +1567,9 @@
       let sessionId = '';
       let revision = 0;
       let allowAnnotation = true;
+      // 组 18：发起端隐藏批注层（permission_update.annotationsVisible=false）时隐藏 canvas 标注并只读；
+      // 本地 strokes 数据保留，恢复后按原数据重绘。缺省字段/老服务端 = true（可见）。
+      let annotationsVisible = true;
       let clients = [];
       let strokes = [];
       let strokesById = new Map();
@@ -2457,8 +2460,10 @@
 
         el.permissionChip.hidden = !connected;
         if (connected) {
-          el.permissionChip.textContent = allowAnnotation ? '可以标注' : '只读观看';
-          el.permissionChip.className = 'chip hide-xs ' + (allowAnnotation ? 'chip-accent' : 'chip-warning');
+          // 批注层隐藏时复用“只读观看”，不新增徽标类型
+          const canAnnotate = allowAnnotation && annotationsVisible;
+          el.permissionChip.textContent = canAnnotate ? '可以标注' : '只读观看';
+          el.permissionChip.className = 'chip hide-xs ' + (canAnnotate ? 'chip-accent' : 'chip-warning');
         }
 
         el.clientCount.hidden = !connected;
@@ -2934,6 +2939,7 @@
         sessionId = '';
         revision = 0;
         allowAnnotation = true;
+        annotationsVisible = true;
         frameReady = false;
         frameNotice = '';
         frameInfo = null;
@@ -3078,6 +3084,8 @@
         sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
         revision = finiteNumber(msg.revision) ? msg.revision : 0;
         allowAnnotation = msg.allowAnnotation !== false;
+        // state_snapshot 既有字段语义不变：缺省可见；隐藏状态由服务端在快照后补发的 permission_update 同步
+        annotationsVisible = msg.annotationsVisible !== false;
         clients = normalizeClients(msg.clients);
 
         // 快照是唯一状态来源：丢弃任何本地手势，整体替换（绝不追加，避免重连后重复渲染）
@@ -3215,13 +3223,15 @@
       }
 
       function handlePermissionUpdate(msg) {
-        const previous = allowAnnotation;
+        const previousAllow = allowAnnotation;
+        const previousVisible = annotationsVisible;
         allowAnnotation = msg.allowAnnotation === true;
+        annotationsVisible = msg.annotationsVisible !== false;
         if (finiteNumber(msg.revision)) revision = Math.max(revision, msg.revision);
         undoPending = false;
         clearPending = false;
 
-        if (!allowAnnotation) {
+        if (!allowAnnotation || !annotationsVisible) {
           closeConfirm(false);
           // 正常情况下服务端已先广播 draw_relay end；若本地仍有手势（极端竞争），本地收尾且不再发送
           if (localStroke) localStroke.finished = true;
@@ -3233,7 +3243,13 @@
         requestRedraw();
         updateStageNotice();
 
-        if (previous !== allowAnnotation) {
+        if (!annotationsVisible && previousVisible) {
+          showToast('发起端已隐藏批注层，当前为只读观看');
+        } else if (annotationsVisible && !previousVisible) {
+          showToast(allowAnnotation
+            ? '发起端已恢复批注层显示，允许浏览器标注'
+            : '发起端已恢复批注层显示，当前为只读观看');
+        } else if (previousAllow !== allowAnnotation) {
           showToast(allowAnnotation
             ? '发起端已允许浏览器标注'
             : '发起端已暂停浏览器标注，当前为只读观看');
@@ -3748,6 +3764,9 @@
         boardCtx.globalCompositeOperation = 'source-over';
         boardCtx.clearRect(0, 0, W, H);
 
+        // 批注层被发起端隐藏：仅清空画布显示，本地 strokes 数据保留，恢复后重绘
+        if (!annotationsVisible) return;
+
         // 线宽按当前显示区最长边相对参考长边 960 等比缩放
         const scale = Math.max(W, H) / CONFIG.widthReferenceLongEdge;
         for (const stroke of strokes) {
@@ -3765,6 +3784,7 @@
         return uiStatus === 'connected'
           && authenticated
           && allowAnnotation
+          && annotationsVisible
           && frameReady
           && socket !== null
           && socket.readyState === WebSocket.OPEN;

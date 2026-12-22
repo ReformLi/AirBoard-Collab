@@ -146,8 +146,24 @@ class KtorAirBoardServer(
     @Volatile
     private var actualPort: Int = AppConfig.DEFAULT_PORT
 
+    private val _annotationsHidden = MutableStateFlow(false)
+    override val annotationsHidden: StateFlow<Boolean> = _annotationsHidden.asStateFlow()
+
+    /** 首页“浏览器标注”开关（用户设置）；有效标注权限 = allowAnnotationUser && !hiddenAnnotations。 */
     @Volatile
-    private var allowAnnotation: Boolean = true
+    private var allowAnnotationUser: Boolean = true
+
+    /** 工具栏“隐藏批注层”状态（进程内状态，不持久化；服务启动/停止恢复 false）。 */
+    @Volatile
+    private var hiddenAnnotations: Boolean = false
+
+    /** 有效标注权限（首页“浏览器标注”开关 && 批注层未隐藏）。 */
+    private val allowAnnotation: Boolean
+        get() = allowAnnotationUser && !hiddenAnnotations
+
+    /** 批注层对浏览器是否可见。 */
+    private val annotationsVisible: Boolean
+        get() = !hiddenAnnotations
 
     @Volatile
     private var sharing: Boolean = false
@@ -174,7 +190,9 @@ class KtorAirBoardServer(
         val newSessionId = "s-" + randomHex(8)
         val pairingCode = PairingCode.generate()
 
-        allowAnnotation = config.allowAnnotationByDefault
+        allowAnnotationUser = config.allowAnnotationByDefault
+        hiddenAnnotations = false
+        _annotationsHidden.value = false
         sharing = false
         startedAtMs = now
         _clientCount.value = 0
@@ -266,7 +284,9 @@ class KtorAirBoardServer(
         }
 
         session = null
-        allowAnnotation = true
+        allowAnnotationUser = true
+        hiddenAnnotations = false
+        _annotationsHidden.value = false
         sharing = false
         lastHttpActivityMs = 0L
         tokenStore.clear()
@@ -295,34 +315,60 @@ class KtorAirBoardServer(
 
     override suspend fun setAllowAnnotation(allowed: Boolean) {
         stateMutex.withLock {
-            if (!allowed) {
-                // 先强制结束全部进行中笔画：每结束一条 revision + 1，并向全部客户端（含所有者）广播 end
-                val result = store.finishActiveStrokes()
-                val finished = result.finishedStrokes
-                if (finished.isNotEmpty()) {
-                    val finalRevision = result.revision
-                    finished.forEachIndexed { index, stroke ->
-                        val point = stroke.points.lastOrNull()
-                        if (point != null) {
-                            val strokeRevision = finalRevision - (finished.size - 1 - index)
-                            val relay = DrawRelayMessage(
-                                event = DrawEvent.END,
-                                strokeId = stroke.strokeId,
-                                clientId = stroke.clientId,
-                                point = point,
-                                revision = strokeRevision,
-                            )
-                            broadcastLocked(encodeMessage(relay), excludeClientId = null)
-                        }
-                    }
-                    _strokes.value = store.snapshot()
-                }
-            }
-            allowAnnotation = allowed
-            val update = PermissionUpdateMessage(allowAnnotation = allowed, revision = store.currentRevision())
-            broadcastLocked(encodeMessage(update), excludeClientId = null)
+            allowAnnotationUser = allowed
+            applyAnnotationPermissionLocked()
         }
         refreshStatus()
+    }
+
+    override suspend fun setAnnotationsHidden(hidden: Boolean) {
+        stateMutex.withLock {
+            hiddenAnnotations = hidden
+            _annotationsHidden.value = hidden
+            applyAnnotationPermissionLocked()
+        }
+        refreshStatus()
+    }
+
+    /**
+     * 调用方必须持有 [stateMutex]。
+     * 按 `allowAnnotationUser × hiddenAnnotations` 推导有效权限并广播 permission_update：
+     * - 有效 `allowAnnotation=false` 时，先强制结束全部进行中笔画（含发起端本地笔画），再广播；
+     * - `annotationsVisible = !hiddenAnnotations`（默认 true 时序列化由 encodeDefaults=false 省略）。
+     * 隐藏批注层不修改 `allowAnnotationUser`，因此恢复时自动回到用户先前设置。
+     */
+    private suspend fun applyAnnotationPermissionLocked() {
+        val effectiveAllow = allowAnnotationUser && !hiddenAnnotations
+        val visible = !hiddenAnnotations
+        if (!effectiveAllow) {
+            // 先强制结束全部进行中笔画：每结束一条 revision + 1，并向全部客户端（含所有者）广播 end
+            val result = store.finishActiveStrokes()
+            val finished = result.finishedStrokes
+            if (finished.isNotEmpty()) {
+                val finalRevision = result.revision
+                finished.forEachIndexed { index, stroke ->
+                    val point = stroke.points.lastOrNull()
+                    if (point != null) {
+                        val strokeRevision = finalRevision - (finished.size - 1 - index)
+                        val relay = DrawRelayMessage(
+                            event = DrawEvent.END,
+                            strokeId = stroke.strokeId,
+                            clientId = stroke.clientId,
+                            point = point,
+                            revision = strokeRevision,
+                        )
+                        broadcastLocked(encodeMessage(relay), excludeClientId = null)
+                    }
+                }
+                _strokes.value = store.snapshot()
+            }
+        }
+        val update = PermissionUpdateMessage(
+            allowAnnotation = effectiveAllow,
+            revision = store.currentRevision(),
+            annotationsVisible = visible,
+        )
+        broadcastLocked(encodeMessage(update), excludeClientId = null)
     }
 
     // ------------------------------------------------------------------------
@@ -487,6 +533,16 @@ class KtorAirBoardServer(
                             strokes = snapshot.strokes,
                         )
                         newConnection.outgoing.trySend(Outgoing.Text(encodeMessage(snapshotMessage)))
+                        if (hiddenAnnotations) {
+                            // 批注层隐藏期间新接入/重连的浏览器：快照后立即补发 permission_update，
+                            // 使其隐藏 canvas 标注并进入只读；state_snapshot 既有字段语义保持不变。
+                            val permission = PermissionUpdateMessage(
+                                allowAnnotation = allowAnnotation,
+                                revision = snapshot.revision,
+                                annotationsVisible = annotationsVisible,
+                            )
+                            newConnection.outgoing.trySend(Outgoing.Text(encodeMessage(permission)))
+                        }
                         _strokes.value = snapshot
                     }
                     refreshStatus()

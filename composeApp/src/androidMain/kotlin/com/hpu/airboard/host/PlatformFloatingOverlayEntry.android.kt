@@ -43,6 +43,8 @@ import com.hpu.airboard.overlay.openOverlaySettings
  * 版本支持（Phase 3-2 子批次 0 恢复）：Android 8.0（API 26，与 minSdk 一致）及以上均支持；
  * API 25 及以下（minSdk 26 后不可达）由 [floatingOverlayEntryUi] 返回“不支持”状态：不展示开启按钮。
  * 子批次 1 起悬浮层同时支持观看与本地触摸绘制（悬浮框主按钮切换“编辑（折叠）/ 观看（展开）”，组 2 竖排图标形态，组 3 增加设置弹框）。
+ * 组 18：原单个“隐藏悬浮层”开关拆为两个独立开关——“隐藏悬浮批注层”（同步服务端 annotationsHidden，隐藏时
+ * 悬浮层 GONE + 浏览器同步隐藏且只读）与“隐藏悬浮工具栏”（纯本地，仅移除工具栏窗口、批注层保留）；均不持久化。
  */
 @Composable
 actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
@@ -59,7 +61,8 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
         permissionGranted = overlayState.permissionGranted,
         isSharing = isSharing,
         overlayAttached = overlayState.attached,
-        overlayHidden = overlayState.hidden,
+        annotationsHidden = overlayState.annotationsHidden,
+        toolbarHidden = overlayState.toolbarHidden,
         enabled = enabled,
         supported = overlayState.supported,
     )
@@ -132,6 +135,21 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
             }
 
             if (ui.hideToggleVisible) {
+                val switchColors = SwitchDefaults.colors(
+                    checkedThumbColor = AirBoardColors.OnAccent,
+                    checkedTrackColor = AirBoardColors.Accent,
+                    checkedBorderColor = AirBoardColors.Accent,
+                    uncheckedThumbColor = AirBoardColors.TextMuted,
+                    uncheckedTrackColor = AirBoardColors.SurfaceRaised,
+                    uncheckedBorderColor = AirBoardColors.BorderStrong,
+                    disabledCheckedThumbColor = AirBoardColors.OnAccent.copy(alpha = 0.5f),
+                    disabledCheckedTrackColor = AirBoardColors.Accent.copy(alpha = 0.4f),
+                    disabledCheckedBorderColor = Color.Transparent,
+                    disabledUncheckedThumbColor = AirBoardColors.TextMuted.copy(alpha = 0.5f),
+                    disabledUncheckedTrackColor = AirBoardColors.SurfaceRaised,
+                    disabledUncheckedBorderColor = AirBoardColors.Border,
+                )
+                // 开关 1：隐藏悬浮批注层（与工具栏“隐藏批注层”按钮共用服务端 annotationsHidden，浏览器同步隐藏且只读）
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -139,13 +157,13 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "隐藏悬浮层",
+                            text = "隐藏悬浮批注层",
                             color = AirBoardColors.TextPrimary,
                             fontSize = 13.sp,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "开启后隐藏悬浮层：屏幕上不显示标注，采集画面不含标注（默认关闭）",
+                            text = "开启后不显示标注：悬浮层隐藏、浏览器端同步隐藏且不可标注，标注数据保留（默认关闭）",
                             color = AirBoardColors.TextMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
@@ -153,23 +171,38 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                     }
                     Spacer(Modifier.width(8.dp))
                     Switch(
-                        checked = overlayState.hidden,
-                        onCheckedChange = { AndroidFloatingOverlay.setHidden(it) },
+                        checked = overlayState.annotationsHidden,
+                        onCheckedChange = { AndroidFloatingOverlay.setAnnotationsHidden(it) },
                         enabled = enabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = AirBoardColors.OnAccent,
-                            checkedTrackColor = AirBoardColors.Accent,
-                            checkedBorderColor = AirBoardColors.Accent,
-                            uncheckedThumbColor = AirBoardColors.TextMuted,
-                            uncheckedTrackColor = AirBoardColors.SurfaceRaised,
-                            uncheckedBorderColor = AirBoardColors.BorderStrong,
-                            disabledCheckedThumbColor = AirBoardColors.OnAccent.copy(alpha = 0.5f),
-                            disabledCheckedTrackColor = AirBoardColors.Accent.copy(alpha = 0.4f),
-                            disabledCheckedBorderColor = Color.Transparent,
-                            disabledUncheckedThumbColor = AirBoardColors.TextMuted.copy(alpha = 0.5f),
-                            disabledUncheckedTrackColor = AirBoardColors.SurfaceRaised,
-                            disabledUncheckedBorderColor = AirBoardColors.Border,
-                        ),
+                        colors = switchColors,
+                    )
+                }
+                // 开关 2：隐藏悬浮工具栏（纯本地，仅隐藏工具栏窗口、批注层保留；不广播浏览器）
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "隐藏悬浮工具栏",
+                            color = AirBoardColors.TextPrimary,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "开启后仅隐藏工具栏：标注仍显示在屏幕上，可从本开关或通知栏恢复（默认关闭）",
+                            color = AirBoardColors.TextMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = overlayState.toolbarHidden,
+                        onCheckedChange = { AndroidFloatingOverlay.setToolbarHidden(it) },
+                        enabled = enabled,
+                        colors = switchColors,
                     )
                 }
             }

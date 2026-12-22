@@ -444,3 +444,79 @@
 - **质量门禁**：`:composeApp:desktopTest --rerun-tasks --offline` 154 项 0 失败；`AIRBOARD_RUN_REGRESSION=1` `全部通过：8 项` + `全部通过：14 项`；`:composeApp:assembleDebug --offline` `BUILD SUCCESSFUL`。
 - **目视确认建议**：`group17/02`（底部线宽后颜色组观感）、`03`（小手图标辨识度）、`04`（滚轮缩放位置）、`06`/`07`/`08`（展开锚点不跳 / 上移贴底 / 极矮视口等比缩小观感）。
 - **残留 TODO**：沿用 15.6（配对遮罩弹出时不单独重置视角，维持现状）；其余无新增阻塞项。
+
+---
+
+## 17. 组 18：批注层/工具栏拆开 + 隐藏批注层跨端同步（文档更新 + 最终验收，2026-12-22）
+
+> 前置：组 18 组 1（协议 + 服务端 + 浏览器）、组 2（Android）、组 3（PC）全部完成。本组只更新文档与验收截图，**不改代码、不执行 git / 打包命令**；如发现规范与实现不一致，仅报告不擅自改代码。
+
+### 17.1 验收基线
+
+| 项目 | 结果 |
+| --- | --- |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **167 项，0 失败 / 0 错误 / 0 跳过**（组 2 基线 163 + 组 3 新增 4） |
+| `AIRBOARD_RUN_REGRESSION=1`（`*KtorAirBoardServerIntegrationTest*`） | **全部通过：8 项** + **全部通过：14 项** |
+| `:composeApp:assembleDebug --offline` | `BUILD SUCCESSFUL` |
+| 真机 / 桌面 / 浏览器实测 | 0 崩溃；Android 17 张 + PC 12 张 + 浏览器 6 张截图，WS 权限广播实测一致 |
+| 文档自检 | `UI_DESIGN.md` 2.5–2.9、1.5.5、3.11、5 / 5.1 与实现一致；`DEVICE_TEST_CHECKLIST.md` 第 11 / 12 节修订 + 新增第 14 节与实现一致；`protocol/PROTOCOL.md` 5.6 与组 1 实现一致 |
+
+### 17.2 文件清单
+
+| 文件 | 行数 | 本轮变更 |
+| --- | ---: | --- |
+| `docs/UI_DESIGN.md` | 779（+45） | 1.5.5 图标清单增 `ic_overlay_eye_off`↔`ic_overlay_eye` / `EYE_OFF`↔`EYE`；2.5–2.7 双开关、8 键工具栏、置灰、Windows 不白屏约束、横屏压缩与滚动兜底；2.8 通知栏 4 状态改为围绕悬浮工具栏；2.9 隐藏批注层时设置置灰；新增 3.11 浏览器隐藏同步；第 5 / 5.1 节组件清单与文案基线 |
+| `docs/DEVICE_TEST_CHECKLIST.md` | 585（+54） | 顶部增版本覆盖说明；修订第 11 节（PC 8 键 / 双开关 / 不白屏 / 167 项）、第 12 节（通知栏 4 状态围绕工具栏）；新增第 14 节（14.1–14.8 共 21 条可勾选项） |
+| `docs/UI_ACCEPTANCE_PHASE5.md` | 520（+74） | 新增第 17 节最终验收汇总 |
+| `docs/screenshots/group18/overview.html`、`00_cross_platform_compare.png` | 新增 | 四端验收总览画廊与 Android / PC / 浏览器隐藏同态对比图 |
+| `protocol/PROTOCOL.md` | 659（未改） | 5.6 `annotationsVisible` 可选字段、有效可标注、隐藏期补发 `permission_update` 已由组 1 更新，确认一致 |
+
+代码文件（组 1–3 已交付，本组未改）：`protocol/protocol.json`、`protocol/relay.js`、`web/www/index.html`、`composeApp/src/commonMain/.../FloatingOverlayDraw.kt`、`OverlayNotificationUi.kt`、`FloatingOverlayUi.kt`、`AndroidFloatingOverlay.kt`、`OverlayToolbarView.kt`、`PlatformFloatingOverlayEntry.android.kt`、`ScreenCaptureService.kt`、`DesktopFloatingOverlay.kt`、`DesktopOverlayToolbarView.kt`、`DesktopOverlayView.kt`、`DesktopOverlayIcons.kt`、`DesktopOverlayUi.kt`、`PlatformSharingControls.desktop.kt` 及对应测试。
+
+### 17.3 需求对照表（组 18 全部需求）
+
+| 需求 | 状态 | 实现与实测证据 |
+| --- | --- | --- |
+| 首页两个独立 Switch（Android + PC，均不持久化，保留关闭按钮） | ✅ | `floatingOverlayEntryUi` / `desktopOverlayEntryUi` 双开关；`group18b/01`、`group18c/01`、`group18b/17`、`group18c/12` |
+| 工具栏新增「隐藏批注层」按钮（眼睛斜线↔眼睛、撤销后） | ✅ | Android 8 键（撤销→隐藏批注层→设置，`ic_overlay_eye_off`）；PC 8 键（撤销→隐藏批注层→清空，`EYE_OFF`）；`group18b/02`、`group18c/02` |
+| 置灰规则 + 主按钮只折叠/展开 + 设置按钮置灰 | ✅ | commonMain `overlayToolbarAvailability`（`opacity 0.38`、`settingsEnabled=false`）；`group18b/03`、`04`、`group18c/03` |
+| 隐藏批注层跨端同步（浏览器隐藏 + 只读徽标 + 恢复） | ✅ | `permission_update.annotationsVisible` + `/status`；浏览器隐藏 canvas 保留 strokes、只读徽标、隐藏期补发；WS 实测与 `group18/02`、`03`、`05` |
+| 隐藏工具栏（批注层保留、退出编辑、通知栏/首页恢复） | ✅ | `isDrawing = panelExpanded && !annotationsHidden && !toolbarHidden`；Android `group18b/09`、PC `group18c/05`、`07`、`08`、`10`、`11` |
+| 通知栏 4 状态围绕悬浮工具栏 | ✅ | `OverlayNotificationUi.kt` + `group18b/10`–`13` |
+| 横屏压缩（可用高度 < 480dp → 36dp）与极小屏滚动兜底 | ✅ | `overlayToolbarMetrics` / `overlayToolbarMaxScroll`；`group18b/14`、`15`、`16` |
+| 不持久化（force-stop / 重启恢复默认） | ✅ | 两开关进程内状态；`group18b/17`、`group18c/12` |
+| PC 隐藏批注层不白屏（Windows AWT 透明窗口约束） | ✅ | 保持置顶层窗口可见 + 抑制画布渲染；`group18c/03`、`04` |
+
+### 17.4 四端截图汇总
+
+- **四端总览画廊**：`docs/screenshots/group18/overview.html`（含 `00_cross_platform_compare.png` 三端隐藏同态对比）。
+- **Android（17 张）**：`docs/screenshots/group18b/`（首页两开关、8 键眼睛/眼睛斜线、置灰、标注消失/恢复、隐藏工具栏、通知栏 4 状态、横屏压缩、滚动兜底、重启默认）。
+- **PC（12 张）**：`docs/screenshots/group18c/`（首页两 Switch、8 键眼睛斜线、置灰态、隐藏/恢复标注、隐藏工具栏、双开关组合、重启默认）。
+- **浏览器（6 张）**：`docs/screenshots/group18/`（`01_connected_visible` → `02_hidden_readonly` → `03_restored_visible` → `04_readonly_visible` → `05_reconnect_hidden` → `06_reconnect_restored`）。
+
+### 17.5 与 `UI_DESIGN.md` 一致性自检与规范歧义说明
+
+- 2.5–2.9、1.5.5、3.11、5 / 5.1 已按实现逐项同步（含按钮顺序、8 键高度、通知栏文案、PC 不白屏约束、浏览器不新增按钮）。
+- **通知栏 Action 文案微调（验收后）**：「开启悬浮批注层」→「开启批注层」、「隐藏悬浮工具栏」→「隐藏工具栏」、「显示悬浮工具栏」→「显示工具栏」（ContentText 与首页按钮文案不变）；`UI_DESIGN.md` 2.8 / 5.1、`DEVICE_TEST_CHECKLIST.md` 第 12 / 14.4 / 14.5 节与 `OverlayNotificationUiTest` 已同步，167 项单测 + 8/14 项回归 + assembleDebug 全绿。
+- **规范歧义（按约束不改代码，仅报告）**：
+  1. 任务书 2.6 写 Android 展开顺序含「横竖屏 → 退出全屏」（共 10 键），实际 Android 实现为 8 键（主 → 4 工具 → 撤销 → 隐藏批注层 → 设置）；「横竖屏转换 / 退出全屏」属于浏览器全屏悬浮工具栏（3.8）。文档已按实现写为 8 键并注明差异。
+  2. 任务书 2.6 写压缩为「44→36、间距 4→2、内边距 8→6」，实际组 6 紧凑基线已是 44×38 / 间距 3 / 内边距 5，压缩态为 44×36 / 间距 2 / 内边距 6；文档按实现记录为 38→36、3→2、5→6，与浏览器 36/6/2 对齐。
+
+### 17.6 残留 TODO
+
+- 沿用 15.6：浏览器弹出配对遮罩时不单独重置缩放/平移视角（仅中断手势），维持现状。
+- macOS / Linux PC 透明区域点击穿透按能力降级，尚未在对应平台实测（沿用既有 TODO）。
+- PC 绘制态全屏拦截鼠标（拖动方式未改），编辑态下无法用鼠标点击首页开关；「隐藏工具栏时退出编辑」由 commonMain 状态机与单测保证，PC 真机通过展开态保留 + 工具栏隐藏时不落笔 + 恢复回到展开态验证。
+- `group18b/10`–`13` 通知栏截图仍显示微调前的 Action 文案（含「悬浮」二字），如需截图与实现一致需真机补拍。
+
+### 17.7 需用户目视确认的关键项（最多 5 条）
+
+1. `group18/00_cross_platform_compare.png`：三端「隐藏批注层」同态观感（Android / PC / 浏览器）。
+2. `group18b/02` 与 `group18c/02`：眼睛斜线图标与 8 键排布（撤销 → 隐藏批注层 → 设置/清空）。
+3. `group18b/03`、`group18c/03`：置灰态透明度、眼睛高亮与标注消失效果。
+4. `group18b/10`–`13`：通知栏 4 状态围绕「悬浮工具栏」的新文案。
+5. `group18c/04`：PC 隐藏再恢复批注层后无白屏、标注完整回来。
+
+### 17.8 是否建议进入“项目收尾”
+
+**建议进入项目收尾**：组 18 四批已全部完成，167 项单测、8+14 项回归、assembleDebug 与四端真机/浏览器实测全绿，文档与验收截图已统一；仅剩上述既有降级 TODO 与规范歧义说明，无阻塞项。待用户最终目视确认。

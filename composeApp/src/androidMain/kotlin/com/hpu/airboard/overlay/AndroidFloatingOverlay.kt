@@ -25,6 +25,7 @@ import com.hpu.airboard.host.FloatingOverlayRefresh
 import com.hpu.airboard.host.FloatingOverlaySettings
 import com.hpu.airboard.host.FloatingOverlayWindowType
 import com.hpu.airboard.host.OverlayDockEdge
+import com.hpu.airboard.host.OverlayToolbarMetrics
 import com.hpu.airboard.host.clampOverlayPanelPosition
 import com.hpu.airboard.host.floatingOverlayWindowFlags
 import com.hpu.airboard.host.floatingOverlayWindowType
@@ -32,6 +33,8 @@ import com.hpu.airboard.host.hasFinishedStrokeFrom
 import com.hpu.airboard.host.isFloatingOverlaySupported
 import com.hpu.airboard.host.nearestOverlayDockEdge
 import com.hpu.airboard.host.overlayDockX
+import com.hpu.airboard.host.overlayToolbarMetrics
+import com.hpu.airboard.host.overlayToolbarViewportHeight
 import com.hpu.airboard.host.overlayToolbarYKeepingTop
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
@@ -56,10 +59,18 @@ data class FloatingOverlayState(
     val supported: Boolean = true,
     /** 当前是否已授予 `SYSTEM_ALERT_WINDOW`（`Settings.canDrawOverlays`）。 */
     val permissionGranted: Boolean = false,
-    /** 悬浮层窗口是否已附加到 WindowManager（即使被用户临时隐藏）。 */
+    /** 悬浮层窗口是否已附加到 WindowManager（即使批注层 / 工具栏被临时隐藏）。 */
     val attached: Boolean = false,
-    /** 方案 C 兜底开关：用户主动隐藏悬浮层（默认 false，不隐藏）。 */
-    val hidden: Boolean = false,
+    /**
+     * 批注层是否被隐藏（组 18）：首页“隐藏悬浮批注层”Switch 与工具栏“隐藏批注层”按钮共用，
+     * 与控制器 `annotationsHidden`（服务端进程内状态）保持同步；隐藏时悬浮层 GONE、浏览器同步隐藏且只读。
+     */
+    val annotationsHidden: Boolean = false,
+    /**
+     * 悬浮工具栏是否被隐藏（组 18）：首页“隐藏悬浮工具栏”Switch 与通知栏 Action 控制，
+     * 纯本地状态、不广播浏览器（批注层保留在屏幕上）。
+     */
+    val toolbarHidden: Boolean = false,
     /** 最近一次失败 / 提示信息（例如未授权、无法显示悬浮层、无法打开系统设置）；成功动作后清空。 */
     val message: String? = null,
 )
@@ -86,8 +97,10 @@ data class FloatingOverlayState(
  *   因此接受悬浮层上的标注**以及工具栏**被采集进 `/frame.jpg`（浏览器端会出现与本地 canvas 重合的二次渲染）；
  * - 版本支持（Phase 3-2 子批次 0 恢复）：Android 8.0（API 26，与 minSdk 一致）及以上均启用悬浮层；
  *   API 25 及以下仅保留安全拒绝兜底（minSdk 26 下不可达）；
- * - 隐藏兜底：用户可通过“隐藏悬浮层”开关把主视图置为 `GONE` 并一并移除工具栏窗口（不默认启用）；
- *   隐藏前自动退出绘制模式，避免不可见悬浮层继续拦截触摸。
+ * - 隐藏拆分（组 18）：批注层与工具栏是两个独立开关（均不持久化，关闭 / 停止共享 / 权限收回后复位）——
+ *   “隐藏悬浮批注层”（首页 Switch / 工具栏眼睛斜线按钮，同步服务端 `annotationsHidden` 并广播浏览器）：
+ *   主视图 `GONE`、退出编辑、工具栏除主按钮与隐藏批注层按钮外置灰、主按钮只折叠/展开、浏览器隐藏且只读；
+ *   “隐藏悬浮工具栏”（首页 Switch / 通知栏 Action，纯本地）：移除工具栏窗口，批注层仍显示。
  *
  * 生命周期：
  * - 仅由用户在共享中主动点击“开启悬浮批注层”时调用 [show]（不自动展示）；
@@ -116,6 +129,7 @@ object AndroidFloatingOverlay {
     private var overlayView: BoardOverlayView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var collectJob: Job? = null
+    private var annotationsJob: Job? = null
 
     // 工具栏窗口（方案 T1-a；组 2-C 竖排；组 6 紧凑化 + 顶边锚点向下展开 + 仅主按钮按住拖动吸附左右边缘）
     private var appContextRef: Context? = null
@@ -146,8 +160,8 @@ object AndroidFloatingOverlay {
 
     private val toolbarListener = object : OverlayToolbarView.Listener {
         override fun onMainClick() {
-            // 折叠 ↔ 展开，同时 非编辑 ↔ 编辑（状态机保证同步）
-            setDrawingMode(!drawState.isDrawing)
+            // 折叠 ↔ 展开；批注层可见时同步 非编辑 ↔ 编辑，隐藏批注层时只折叠/展开（状态机保证 isDrawing=false）
+            updateDrawState(drawState.togglePanel())
         }
 
         override fun onSelectTool(tool: Tool) {
@@ -156,9 +170,14 @@ object AndroidFloatingOverlay {
 
         override fun onUndo() {
             // 与浏览器 undo 语义一致：只撤销自己（本地 clientId）最近一条已完成笔画，不影响进行中笔画；
-            // 无可撤销笔画时本地拦截，不发送 undo（规范 2.6 / 3.4）
-            if (!drawState.canUndo) return
+            // 无可撤销笔画或批注层隐藏（置灰）时本地拦截，不发送 undo（规范 2.6 / 3.4）
+            if (drawState.annotationsHidden || !drawState.canUndo) return
             controllerRef?.submitLocalUndo()
+        }
+
+        override fun onToggleAnnotations() {
+            // 工具栏“隐藏批注层”按钮：与首页 Switch 共用同一状态（走控制器本地提交队列 → 服务端广播）
+            setAnnotationsHidden(!_state.value.annotationsHidden)
         }
 
         override fun onSettings() {
@@ -218,7 +237,13 @@ object AndroidFloatingOverlay {
         if (!isSupported) {
             detachInternal()
             _state.update {
-                it.copy(supported = false, permissionGranted = false, attached = false, hidden = false)
+                it.copy(
+                    supported = false,
+                    permissionGranted = false,
+                    attached = false,
+                    annotationsHidden = false,
+                    toolbarHidden = false,
+                )
             }
             return
         }
@@ -232,7 +257,8 @@ object AndroidFloatingOverlay {
                 supported = true,
                 permissionGranted = granted,
                 attached = if (granted) current.attached else false,
-                hidden = if (granted) current.hidden else false,
+                annotationsHidden = if (granted) current.annotationsHidden else false,
+                toolbarHidden = if (granted) current.toolbarHidden else false,
                 message = if (granted) null else current.message,
             )
         }
@@ -252,7 +278,8 @@ object AndroidFloatingOverlay {
                 it.copy(
                     supported = false,
                     attached = false,
-                    hidden = false,
+                    annotationsHidden = false,
+                    toolbarHidden = false,
                     message = FLOATING_OVERLAY_UNSUPPORTED_MESSAGE,
                 )
             }
@@ -260,7 +287,9 @@ object AndroidFloatingOverlay {
         }
         val appContext = context.applicationContext
         if (overlayView != null) {
-            setHidden(false)
+            // 已附加时等价于恢复显示：批注层与工具栏都恢复（组 18 拆分为两个独立开关）
+            setAnnotationsHidden(false)
+            setToolbarHidden(false)
             return true
         }
         val granted = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
@@ -304,9 +333,16 @@ object AndroidFloatingOverlay {
         appContextRef = appContext
         controllerRef = controller
         startCollecting(controller.strokes, view)
+        startObservingAnnotationsHidden(controller)
         attachToolbar()
         _state.update {
-            it.copy(permissionGranted = granted, attached = true, hidden = false, message = null)
+            it.copy(
+                permissionGranted = granted,
+                attached = true,
+                annotationsHidden = false,
+                toolbarHidden = false,
+                message = null,
+            )
         }
         return true
     }
@@ -318,40 +354,61 @@ object AndroidFloatingOverlay {
      */
     fun setDrawingMode(drawing: Boolean) {
         val view = overlayView ?: return
+        // 批注层隐藏时不允许进入编辑（主按钮只折叠/展开）
+        if (drawing && _state.value.annotationsHidden) return
         if (drawState.isDrawing == drawing) return
         if (!drawing) {
             view.finishActiveGesture()
         }
         drawState = if (drawing) drawState.enterDrawing() else drawState.exitDrawing()
         applyDrawStateToViews()
-        applyOverlayTouchability()
     }
 
     /** 关闭悬浮批注层并移除窗口（用户点击“关闭悬浮批注层”或共享停止时调用）。幂等。 */
     fun hide() {
         detachInternal()
-        _state.update { it.copy(attached = false, hidden = false) }
+        _state.update { it.copy(attached = false, annotationsHidden = false, toolbarHidden = false) }
     }
 
     /**
-     * 方案 C：隐藏 / 恢复悬浮层（保持窗口与监听，仅切换视图可见性；默认不隐藏）。
-     * 隐藏时一并退出绘制模式并移除工具栏窗口；恢复时重新附加工具栏并刷新当前状态。
+     * 隐藏 / 恢复批注层（组 18；首页“隐藏悬浮批注层”Switch 与工具栏“隐藏批注层”按钮共用）。
+     *
+     * - 隐藏：悬浮层视图 `GONE`（标注不显示，stroke 数据保留）、退出编辑（触摸穿透）、
+     *   工具栏除主按钮 + 隐藏批注层按钮外全部置灰、主按钮只折叠/展开；并通过控制器本地提交
+     *   `setAnnotationsHidden(true)` 广播浏览器（隐藏 canvas 标注 + 只读）。
+     * - 恢复：悬浮层恢复显示、工具栏恢复可点、广播恢复；恢复后若面板仍展开则回到编辑。
+     * 进程内状态、不持久化；关闭悬浮层 / 停止共享 / 权限收回时复位为 `false`。
      */
-    fun setHidden(hidden: Boolean) {
+    fun setAnnotationsHidden(hidden: Boolean) {
         if (!isSupported) return
-        val view = overlayView ?: return
-        if (_state.value.hidden == hidden) return
+        if (_state.value.annotationsHidden == hidden) return
+        if (overlayView == null) {
+            _state.update { it.copy(annotationsHidden = hidden) }
+            return
+        }
+        applyAnnotationsHidden(hidden)
+        controllerRef?.setAnnotationsHidden(hidden)
+    }
+
+    /**
+     * 隐藏 / 恢复悬浮工具栏（组 18；首页“隐藏悬浮工具栏”Switch 与通知栏 Action 控制）。
+     * 纯本地状态：只移除 / 重新附加工具栏窗口，批注层与标注保持显示，不广播浏览器；
+     * 工具栏恢复后沿用持久化的位置与当前折叠 / 展开状态。不持久化。
+     */
+    fun setToolbarHidden(hidden: Boolean) {
+        if (!isSupported) return
+        if (_state.value.toolbarHidden == hidden) return
+        if (hidden) dismissSettingsDialog()
+        drawState = drawState.withToolbarHidden(hidden)
+        _state.update { it.copy(toolbarHidden = hidden) }
+        if (overlayView == null) return
         if (hidden) {
-            if (drawState.isDrawing) setDrawingMode(false)
-            dismissSettingsDialog()
             detachToolbar()
-        }
-        view.visibility = if (hidden) View.GONE else View.VISIBLE
-        if (!hidden) {
-            attachToolbar()
             applyDrawStateToViews()
+        } else {
+            applyDrawStateToViews()
+            attachToolbar()
         }
-        _state.update { it.copy(hidden = hidden) }
     }
 
     /**
@@ -376,7 +433,9 @@ object AndroidFloatingOverlay {
      */
     fun onSharingStopped() {
         detachInternal()
-        _state.update { it.copy(attached = false, hidden = false, message = null) }
+        _state.update {
+            it.copy(attached = false, annotationsHidden = false, toolbarHidden = false, message = null)
+        }
     }
 
     /** 记录入口提示信息（`null` 表示清除）；不改变已附加状态。 */
@@ -396,9 +455,38 @@ object AndroidFloatingOverlay {
 
     private fun applyDrawStateToViews() {
         overlayView?.setDrawState(drawState)
+        applyOverlayVisibility()
+        applyOverlayTouchability()
         val toolbar = toolbarView
         toolbar?.render(drawState)
         relayoutToolbarKeepingTopAnchor()
+    }
+
+    /** 批注层视图显隐（组 18：隐藏批注层时 GONE，stroke 数据仍保留在服务端并继续接收快照）。 */
+    private fun applyOverlayVisibility() {
+        val view = overlayView ?: return
+        view.visibility = if (_state.value.annotationsHidden) View.GONE else View.VISIBLE
+    }
+
+    /** 同步批注层隐藏状态到本地视图 / 工具栏 / 服务端状态流（主线程调用；幂等）。 */
+    private fun applyAnnotationsHidden(hidden: Boolean) {
+        if (hidden) dismissSettingsDialog()
+        drawState = drawState.withAnnotationsHidden(hidden)
+        _state.update { it.copy(annotationsHidden = hidden) }
+        applyDrawStateToViews()
+    }
+
+    /** 订阅控制器 `annotationsHidden`（服务端进程内状态）：外部/服务端复位时同步本地 UI。 */
+    private fun startObservingAnnotationsHidden(controller: AirBoardController) {
+        annotationsJob?.cancel()
+        annotationsJob = scope.launch {
+            controller.annotationsHidden.collect { hidden ->
+                if (overlayView == null) return@collect
+                if (_state.value.annotationsHidden != hidden) {
+                    applyAnnotationsHidden(hidden)
+                }
+            }
+        }
     }
 
     /**
@@ -416,12 +504,7 @@ object AndroidFloatingOverlay {
         if (screenWidth <= 0 || screenHeight <= 0) return
         snapAnimator?.cancel()
         snapAnimator = null
-        toolbar.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val newWidth = toolbar.measuredWidth.coerceAtLeast(1)
-        val newHeight = toolbar.measuredHeight.coerceAtLeast(1)
+        val (newWidth, newHeight) = measureToolbarBox(manager, toolbar)
         val (x, y) = clampOverlayPanelPosition(
             x = overlayDockX(toolbarEdge, screenWidth, newWidth, dp(TOOLBAR_MARGIN_DP)),
             y = overlayToolbarYKeepingTop(params.y, newHeight, screenHeight),
@@ -455,6 +538,12 @@ object AndroidFloatingOverlay {
         overlayView?.finishActiveGesture()
         collectJob?.cancel()
         collectJob = null
+        annotationsJob?.cancel()
+        annotationsJob = null
+        // 关闭悬浮层时若批注层处于隐藏状态：同步恢复服务端可见（避免浏览器停留在隐藏只读且无入口恢复）
+        if (_state.value.annotationsHidden) {
+            controllerRef?.setAnnotationsHidden(false)
+        }
         detachToolbar()
         val view = overlayView
         val manager = windowManager
@@ -547,13 +636,8 @@ object AndroidFloatingOverlay {
             render(drawState)
             alpha = settings.panelAlpha
         }
-        toolbar.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val width = toolbar.measuredWidth.coerceAtLeast(1)
-        val height = toolbar.measuredHeight.coerceAtLeast(1)
         val (screenWidth, screenHeight) = currentScreenSize(manager)
+        val (width, height) = measureToolbarBox(manager, toolbar)
         val (edge, yRatio) = loadToolbarPrefs()
         toolbarEdge = edge
         val maxY = (screenHeight - height).coerceAtLeast(0)
@@ -673,6 +757,8 @@ object AndroidFloatingOverlay {
         if (screenWidth <= 0 || screenHeight <= 0) return
         snapAnimator?.cancel()
         snapAnimator = null
+        // 组 18：屏幕旋转 / 分辨率变化后按新可用高度重新选择尺寸规格（竖屏 / 横屏压缩），并重新测量可视高度
+        val (newWidth, newHeight) = measureToolbarBox(manager, view)
         val (_, yRatio) = loadToolbarPrefs()
         val desiredY = if (yRatio != null) {
             (yRatio * screenHeight).roundToInt()
@@ -680,18 +766,45 @@ object AndroidFloatingOverlay {
             toolbarTopY
         }
         val (x, y) = clampOverlayPanelPosition(
-            x = overlayDockX(toolbarEdge, screenWidth, params.width, dp(TOOLBAR_MARGIN_DP)),
-            y = overlayToolbarYKeepingTop(desiredY, params.height, screenHeight),
+            x = overlayDockX(toolbarEdge, screenWidth, newWidth, dp(TOOLBAR_MARGIN_DP)),
+            y = overlayToolbarYKeepingTop(desiredY, newHeight, screenHeight),
             screenWidth = screenWidth,
             screenHeight = screenHeight,
-            panelWidth = params.width,
-            panelHeight = params.height,
+            panelWidth = newWidth,
+            panelHeight = newHeight,
         )
+        params.width = newWidth
+        params.height = newHeight
         params.x = x
         params.y = y
         toolbarTopY = y
         runCatching { manager.updateViewLayout(view, params) }
     }
+
+    /**
+     * 测量工具栏自然尺寸并夹取窗口可视高度（组 18）：
+     * - 先按当前屏幕可用高度（dp）选择尺寸规格（≥480dp 竖屏尺寸，<480dp 横屏压缩尺寸）应用到工具栏；
+     * - 自然高度超出 `屏幕高度 − 上下各 12dp 边距` 时，窗口高夹取为可用高度，由工具栏内部滚动兜底。
+     */
+    private fun measureToolbarBox(manager: WindowManager, toolbar: OverlayToolbarView): Pair<Int, Int> {
+        val (_, screenHeight) = currentScreenSize(manager)
+        val density = appContextRef?.resources?.displayMetrics?.density ?: 1f
+        val heightDp = if (density > 0f) (screenHeight / density).roundToInt() else 0
+        toolbar.applyMetrics(currentToolbarMetrics(heightDp))
+        toolbar.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val naturalWidth = toolbar.measuredWidth.coerceAtLeast(1)
+        val naturalHeight = toolbar.measuredHeight.coerceAtLeast(1)
+        val maxHeight = (screenHeight - 2 * dp(TOOLBAR_MARGIN_DP)).coerceAtLeast(1)
+        val viewportHeight = overlayToolbarViewportHeight(naturalHeight, maxHeight).coerceAtLeast(1)
+        return naturalWidth to viewportHeight
+    }
+
+    /** 按屏幕可用高度（dp）选择工具栏尺寸规格（判断依据是可用高度而非 orientation 本身）。 */
+    private fun currentToolbarMetrics(availableHeightDp: Int): OverlayToolbarMetrics =
+        overlayToolbarMetrics(availableHeightDp)
 
     private fun buildToolbarLayoutParams(
         width: Int,

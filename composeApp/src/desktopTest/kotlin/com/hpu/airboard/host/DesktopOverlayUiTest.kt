@@ -1,6 +1,9 @@
 package com.hpu.airboard.host
 
 import com.hpu.airboard.DesktopOs
+import com.hpu.airboard.overlay.DesktopFloatingOverlayState
+import com.hpu.airboard.overlay.DesktopOverlayIcon
+import com.hpu.airboard.overlay.DesktopOverlayIcons
 import com.hpu.airboard.overlay.DesktopOverlayToolbarView
 import com.hpu.airboard.overlay.DesktopToolbarAction
 import com.hpu.airboard.protocol.Tool
@@ -42,7 +45,7 @@ class DesktopOverlayUiTest {
             supported = false,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
         )
         assertEquals(DesktopOverlayEntryStatus.UNSUPPORTED, ui.status)
         assertEquals("不支持", ui.statusLabel)
@@ -57,7 +60,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = false,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
         )
         assertEquals(DesktopOverlayEntryStatus.WAITING_FOR_SHARING, ui.status)
         assertEquals("未开启", ui.statusLabel)
@@ -72,7 +75,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
         )
         assertEquals(DesktopOverlayEntryStatus.READY_TO_SHOW, ready.status)
         assertTrue(ready.primaryEnabled)
@@ -81,7 +84,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = false,
         )
         assertEquals(DesktopOverlayEntryStatus.READY_TO_SHOW, busy.status)
@@ -94,7 +97,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = false,
+            annotationsHidden = false,
         )
         assertEquals(DesktopOverlayEntryStatus.ACTIVE, active.status)
         assertEquals("显示中", active.statusLabel)
@@ -106,12 +109,115 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = true,
+            annotationsHidden = true,
         )
         assertEquals(DesktopOverlayEntryStatus.HIDDEN, hidden.status)
         assertEquals("已隐藏", hidden.statusLabel)
+        assertEquals("关闭置顶批注层", hidden.primaryLabel)
+        assertTrue(hidden.primaryEnabled)
         assertTrue(hidden.hideToggleVisible)
-        assertTrue(hidden.hint.contains("采集画面也不含标注"), hidden.hint)
+        assertTrue(hidden.hint.contains("浏览器端同步隐藏且当前为只读观看"), hidden.hint)
+        assertTrue(hidden.hint.contains("标注数据仍保留"), hidden.hint)
+        assertFalse(hidden.hint.contains("悬浮工具栏也已隐藏"), hidden.hint)
+    }
+
+    @Test
+    fun desktopEntryUiTwoSwitchesAreIndependentAndReflectToolbarHidden() {
+        // 组 18：两个独立开关——隐藏工具栏（纯本地）不影响状态文字，批注层仍“显示中”；两者同时隐藏时提示两者
+        val toolbarHidden = desktopOverlayEntryUi(
+            supported = true,
+            isSharing = true,
+            overlayAttached = true,
+            annotationsHidden = false,
+            toolbarHidden = true,
+        )
+        assertEquals(DesktopOverlayEntryStatus.ACTIVE, toolbarHidden.status, "仅隐藏工具栏时批注层仍显示中")
+        assertEquals("显示中", toolbarHidden.statusLabel)
+        assertTrue(toolbarHidden.hideToggleVisible)
+        assertTrue(toolbarHidden.hint.contains("悬浮工具栏当前已隐藏"), toolbarHidden.hint)
+        assertFalse(toolbarHidden.hint.contains("只读观看"), toolbarHidden.hint)
+
+        val bothHidden = desktopOverlayEntryUi(
+            supported = true,
+            isSharing = true,
+            overlayAttached = true,
+            annotationsHidden = true,
+            toolbarHidden = true,
+        )
+        assertEquals(DesktopOverlayEntryStatus.HIDDEN, bothHidden.status)
+        assertEquals("已隐藏", bothHidden.statusLabel)
+        assertTrue(bothHidden.hint.contains("悬浮工具栏也已隐藏"), bothHidden.hint)
+        assertTrue(bothHidden.hint.contains("只读观看"), bothHidden.hint)
+    }
+
+    @Test
+    fun desktopStateReadsSharedTwoToggleStateMachine() {
+        // 组 18：PC 端直接复用 commonMain FloatingOverlayDrawState 的 annotationsHidden / toolbarHidden / isDrawing
+        val initial = DesktopFloatingOverlayState()
+        assertFalse(initial.annotationsHidden)
+        assertFalse(initial.toolbarHidden)
+        assertFalse(initial.isDrawing)
+        assertFalse(initial.panelExpanded)
+
+        val editing = initial.copy(draw = initial.draw.expand())
+        assertTrue(editing.isDrawing)
+        assertTrue(editing.panelExpanded)
+
+        // 隐藏批注层：保留展开但退出编辑（主按钮只折叠/展开）；工具栏开关不受影响
+        val hiddenAnnotations = editing.copy(draw = editing.draw.withAnnotationsHidden(true))
+        assertTrue(hiddenAnnotations.annotationsHidden)
+        assertFalse(hiddenAnnotations.toolbarHidden)
+        assertTrue(hiddenAnnotations.panelExpanded)
+        assertFalse(hiddenAnnotations.isDrawing)
+        assertEquals(FloatingOverlayMode.VIEWING, hiddenAnnotations.mode)
+        val toggledAgain = hiddenAnnotations.copy(draw = hiddenAnnotations.draw.collapse().togglePanel())
+        assertTrue(toggledAgain.panelExpanded)
+        assertFalse(toggledAgain.isDrawing, "隐藏批注层时主按钮展开不进入编辑")
+
+        // 隐藏工具栏：独立开关，同样退出编辑；批注层开关不受影响
+        val hiddenToolbar = editing.copy(draw = editing.draw.withToolbarHidden(true))
+        assertTrue(hiddenToolbar.toolbarHidden)
+        assertFalse(hiddenToolbar.annotationsHidden)
+        assertTrue(hiddenToolbar.panelExpanded, "隐藏工具栏保留展开 / 折叠状态")
+        assertFalse(hiddenToolbar.isDrawing)
+        assertEquals(FloatingOverlayMode.VIEWING, hiddenToolbar.mode)
+
+        // 两个开关同时生效时，只有都恢复才可编辑
+        val bothHidden = editing.copy(draw = editing.draw.withAnnotationsHidden(true).withToolbarHidden(true))
+        assertFalse(bothHidden.copy(draw = bothHidden.draw.withAnnotationsHidden(false)).isDrawing)
+        assertFalse(bothHidden.copy(draw = bothHidden.draw.withToolbarHidden(false)).isDrawing)
+        assertTrue(
+            bothHidden.copy(draw = bothHidden.draw.withAnnotationsHidden(false).withToolbarHidden(false)).isDrawing,
+        )
+    }
+
+    @Test
+    fun desktopToolbarAvailabilityDisablesToolsUndoAndClearWhenAnnotationsHidden() {
+        // 组 18：PC 端复用 commonMain overlayToolbarAvailability，且清空（PC 独立末尾按钮）同样置灰
+        val visible = overlayToolbarAvailability(
+            FloatingOverlayDrawState(panelExpanded = true).withUndoAvailable(true),
+        )
+        assertTrue(visible.mainEnabled)
+        assertTrue(visible.annotationsToggleEnabled)
+        assertTrue(visible.toolsEnabled)
+        assertTrue(visible.undoEnabled)
+        assertTrue(visible.settingsEnabled)
+        assertTrue(visible.clearEnabled)
+
+        val noUndo = overlayToolbarAvailability(FloatingOverlayDrawState(panelExpanded = true))
+        assertFalse(noUndo.undoEnabled, "批注层可见时撤销跟随 canUndo")
+        assertTrue(noUndo.clearEnabled)
+        assertTrue(noUndo.toolsEnabled)
+
+        val hidden = overlayToolbarAvailability(
+            FloatingOverlayDrawState(panelExpanded = true, annotationsHidden = true).withUndoAvailable(true),
+        )
+        assertTrue(hidden.mainEnabled, "隐藏批注层时主按钮仍可折叠/展开")
+        assertTrue(hidden.annotationsToggleEnabled, "隐藏批注层按钮本身可用（用于恢复）")
+        assertFalse(hidden.toolsEnabled, "隐藏批注层时工具全部置灰")
+        assertFalse(hidden.undoEnabled, "隐藏批注层时撤销置灰")
+        assertFalse(hidden.clearEnabled, "隐藏批注层时清空置灰")
+        assertFalse(hidden.settingsEnabled)
     }
 
     @Test
@@ -120,7 +226,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             passThroughSupported = true,
         )
         assertTrue(windows.hint.contains("透明区域点击可穿透"), windows.hint)
@@ -129,7 +235,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             passThroughSupported = false,
         )
         assertTrue(macos.hint.contains("不支持透明区域点击穿透"), macos.hint)
@@ -156,7 +262,7 @@ class DesktopOverlayUiTest {
             supported = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = false,
+            annotationsHidden = false,
         )
         assertEquals(DesktopOverlayEntryStatus.ACTIVE, active.status)
         assertTrue(active.hint.contains("（再点“观看”恢复穿透）"), active.hint)
@@ -329,10 +435,10 @@ class DesktopOverlayUiTest {
 
     @Test
     fun desktopToolbarGeometryMatchesCompactAndroidSpec() {
-        // 组 7：PC 工具栏尺寸与 Android 2.6 一致（54×48 / 54×294、按钮 44×38、间距 3、内边距 5、圆角 12 / 8）
+        // 组 7 / 组 18：PC 工具栏尺寸与 Android 一致（54×48 / 54×335、按钮 44×38、间距 3、内边距 5、圆角 12 / 8）
         assertEquals(54, DesktopOverlayToolbarView.PANEL_WIDTH)
         assertEquals(48, DesktopOverlayToolbarView.COLLAPSED_HEIGHT)
-        assertEquals(294, DesktopOverlayToolbarView.PANEL_HEIGHT)
+        assertEquals(335, DesktopOverlayToolbarView.PANEL_HEIGHT)
         assertEquals(44, DesktopOverlayToolbarView.BUTTON_WIDTH)
         assertEquals(38, DesktopOverlayToolbarView.BUTTON_HEIGHT)
         assertEquals(3, DesktopOverlayToolbarView.GAP)
@@ -340,8 +446,49 @@ class DesktopOverlayUiTest {
         assertEquals(12, DesktopOverlayToolbarView.PANEL_RADIUS)
         assertEquals(8, DesktopOverlayToolbarView.BUTTON_RADIUS)
         // 索引 0 固定为主按钮（TOGGLE_PANEL），拖动仅允许从该按钮触发
-        assertEquals(7, DesktopOverlayToolbarView.ACTIONS.size)
+        // 组 18：隐藏批注层按钮位于撤销之后、清空之前（倒数第二，清空固定在末尾）
+        assertEquals(8, DesktopOverlayToolbarView.ACTIONS.size)
         assertEquals(DesktopToolbarAction.TOGGLE_PANEL, DesktopOverlayToolbarView.ACTIONS.first())
+        assertEquals(
+            listOf(
+                DesktopToolbarAction.TOGGLE_PANEL,
+                DesktopToolbarAction.TOOL_PEN,
+                DesktopToolbarAction.TOOL_RECT,
+                DesktopToolbarAction.TOOL_ARROW,
+                DesktopToolbarAction.TOOL_ERASER,
+                DesktopToolbarAction.UNDO,
+                DesktopToolbarAction.HIDE_ANNOTATIONS,
+                DesktopToolbarAction.CLEAR,
+            ),
+            DesktopOverlayToolbarView.ACTIONS,
+        )
+        assertEquals(DesktopToolbarAction.HIDE_ANNOTATIONS, DesktopOverlayToolbarView.ACTIONS[6])
+        assertEquals(DesktopToolbarAction.CLEAR, DesktopOverlayToolbarView.ACTIONS.last())
+    }
+
+    @Test
+    fun desktopEyeOffIconDrawsDiagonalSlashLikeAndroidVector() {
+        // 组 18：眼睛斜线图标（隐藏态）与眼睛图标（可见态）同源、斜线从左上 (4,4) 到右下 (20,20) 经过中心 (12,12)
+        fun render(icon: DesktopOverlayIcon): BufferedImage {
+            val image = BufferedImage(24, 24, BufferedImage.TYPE_INT_ARGB)
+            val g = image.createGraphics()
+            try {
+                g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                DesktopOverlayIcons.paint(g, icon, 0f, 0f, java.awt.Color.WHITE)
+            } finally {
+                g.dispose()
+            }
+            return image
+        }
+        fun alphaAt(image: BufferedImage, x: Int, y: Int): Int = (image.getRGB(x, y) ushr 24) and 0xFF
+
+        val eye = render(DesktopOverlayIcon.EYE)
+        val eyeOff = render(DesktopOverlayIcon.EYE_OFF)
+        assertTrue(alphaAt(eyeOff, 12, 12) > 100, "眼睛斜线应经过图标中心 (12,12)")
+        assertTrue(alphaAt(eyeOff, 4, 4) > 50, "斜线起点 (4,4) 应有描边")
+        assertTrue(alphaAt(eyeOff, 20, 20) > 50, "斜线终点 (20,20) 应有描边")
+        assertTrue(alphaAt(eye, 4, 4) < 50, "普通眼睛在 (4,4) 不应有像素")
+        assertTrue(alphaAt(eye, 12, 12) < 100, "普通眼睛中心 (12,12) 为空心")
     }
 
     @Test
@@ -382,9 +529,9 @@ class DesktopOverlayUiTest {
 
         val expanded = DesktopOverlayToolbarView().apply {
             render(FloatingOverlayDrawState(panelExpanded = true, tool = Tool.PEN))
-            setSize(54, 294)
+            setSize(54, DesktopOverlayToolbarView.PANEL_HEIGHT)
         }
-        val expandedImage = BufferedImage(54, 294, BufferedImage.TYPE_INT_ARGB)
+        val expandedImage = BufferedImage(54, DesktopOverlayToolbarView.PANEL_HEIGHT, BufferedImage.TYPE_INT_ARGB)
         expanded.paint(expandedImage.graphics)
         // 主按钮角落（无图标处）与下方普通按钮同色，均非实心 #FF6B35
         val mainCorner = expandedImage.getRGB(8, 8)
@@ -416,12 +563,12 @@ class DesktopOverlayUiTest {
 
     @Test
     fun verticalToolbarSizeScalesWithScreenFactor() {
-        // 竖排紧凑基准（组 7 与 Android 一致）：折叠 54×48、展开 54×294
+        // 竖排紧凑基准（组 7 / 组 18）：折叠 54×48、展开 54×335（8 键）
         assertEquals(DesktopOverlayToolbarSize(54, 48), desktopOverlayToolbarSize(54, 48, 1f))
         assertEquals(DesktopOverlayToolbarSize(81, 72), desktopOverlayToolbarSize(54, 48, 1.5f))
-        assertEquals(DesktopOverlayToolbarSize(54, 294), desktopOverlayToolbarSize(54, 294, 1f))
-        assertEquals(DesktopOverlayToolbarSize(81, 441), desktopOverlayToolbarSize(54, 294, 1.5f))
-        // 默认面积约束按展开态竖排基准（54×294）计算，小屏也不会被缩到 1.0 以下
+        assertEquals(DesktopOverlayToolbarSize(54, 335), desktopOverlayToolbarSize(54, 335, 1f))
+        assertEquals(DesktopOverlayToolbarSize(81, 503), desktopOverlayToolbarSize(54, 335, 1.5f))
+        // 默认面积约束按展开态竖排基准（54×335）计算，小屏也不会被缩到 1.0 以下
         assertEquals(1.5f, desktopOverlayToolbarScale(1.5f, Rectangle(0, 0, 1920, 1080)))
         assertEquals(1.5f, desktopOverlayToolbarScale(2f, Rectangle(0, 0, 1920, 1080)))
     }

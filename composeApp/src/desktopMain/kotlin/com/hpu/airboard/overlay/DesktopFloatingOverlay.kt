@@ -27,6 +27,7 @@ import com.hpu.airboard.host.desktopOverlayToolbarResizeBounds
 import com.hpu.airboard.host.desktopOverlayToolbarScale
 import com.hpu.airboard.host.desktopOverlayToolbarSize
 import com.hpu.airboard.host.hasFinishedStrokeFrom
+import com.hpu.airboard.host.overlayToolbarAvailability
 import com.hpu.airboard.platform.currentEpochMs
 import com.hpu.airboard.protocol.Point
 import com.hpu.airboard.protocol.Tool
@@ -60,11 +61,10 @@ internal data class DesktopFloatingOverlayState(
     val supported: Boolean = true,
     /** 置顶层窗口是否已创建并附加（与共享状态联动，停止共享自动移除）。 */
     val attached: Boolean = false,
-    /** 用户是否开启“隐藏置顶批注层”（默认 false，隐藏不销毁窗口与订阅）。 */
-    val hidden: Boolean = false,
     /**
-     * 工具栏 / 绘制状态：复用 commonMain [FloatingOverlayDrawState]（与 Android 同一套状态机，
-     * `panelExpanded` 为单一真源，派生 `mode / isDrawing / isCollapsed`；工具单选、撤销可用性）。
+     * 工具栏 / 绘制 / 显隐状态：复用 commonMain [FloatingOverlayDrawState]（与 Android 同一套状态机，
+     * `panelExpanded` 为单一真源，派生 `mode / isDrawing / isCollapsed`；工具单选、撤销可用性；
+     * 组 18 起同时承载 `annotationsHidden` 与 `toolbarHidden`，两个开关相互独立、不持久化）。
      */
     val draw: FloatingOverlayDrawState = FloatingOverlayDrawState(),
     /** 工具按钮 hover 二级子框状态 + 当前画笔颜色 / 线宽（桌面端由 java.util.prefs 持久化）。 */
@@ -84,8 +84,13 @@ internal data class DesktopFloatingOverlayState(
     val subPanelVisible: Boolean get() = hover.subPanelVisible
     /** 是否存在自己（clientId=desktop-overlay）的已完成笔画；无时撤销按钮禁用（规范 2.7 / Q7）。 */
     val canUndo: Boolean get() = draw.canUndo
-    /** 悬浮框是否展开（默认折叠，只显示主按钮）；展开 ⇔ 编辑 / 绘制模式。 */
+    /** 悬浮框是否展开（默认折叠，只显示主按钮）；批注层可见且工具栏可见时展开 ⇔ 编辑 / 绘制模式。 */
     val panelExpanded: Boolean get() = draw.panelExpanded
+    /** 批注层是否隐藏（首页“隐藏批注层”Switch 与工具栏“隐藏批注层”按钮共用，同步服务端并广播浏览器）。 */
+    val annotationsHidden: Boolean get() = draw.annotationsHidden
+    /** 工具栏是否隐藏（首页“隐藏工具栏”Switch，纯本地状态，不广播浏览器；批注层保留）。 */
+    val toolbarHidden: Boolean get() = draw.toolbarHidden
+    /** 是否处于编辑 / 绘制模式（= 面板展开 && 批注层可见 && 工具栏可见）。 */
     val isDrawing: Boolean get() = draw.isDrawing
 }
 
@@ -98,9 +103,13 @@ internal data class DesktopFloatingOverlayState(
  *   因为 Compose 1.7.3 在 Windows 会把背景设为 alpha=1 以阻止透明像素点击穿透；
  * - 观看模式（折叠态）：背景 alpha=0（分层窗口透明像素不参与命中测试 → 透明区域点击穿透；Windows 实测）；
  *   绘制模式（展开态）：背景 alpha=1（视觉仍全透明，但整窗命中 → 可全屏绘制）；
- * - 工具栏（组 4）：竖排形态（主按钮 → 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空），默认折叠只显示主按钮；
- *   状态复用 commonMain [FloatingOverlayDrawState]；主按钮同步切换折叠/展开与编辑/非编辑；
- *   组 7 与 Android 2.6 对齐：紧凑尺寸（54 / 48 / 294）、以主按钮（面板顶边）为锚点向下展开 / 向上折叠
+ * - 工具栏（组 4；组 18 新增“隐藏批注层”按钮）：竖排形态（主按钮 → 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 隐藏批注层 → 清空），
+ *   默认折叠只显示主按钮；状态复用 commonMain [FloatingOverlayDrawState]；
+ *   组 18 显隐拆分：`annotationsHidden`（隐藏批注层，与首页“隐藏批注层”Switch 共用并广播浏览器）与
+ *   `toolbarHidden`（隐藏工具栏，纯本地不广播；批注层保留）；两者都不持久化；
+ *   隐藏批注层时置顶层不渲染标注且保持透明穿透（不销毁窗口），工具栏仅主按钮 + 隐藏批注层按钮可点，
+ *   主按钮只折叠 / 展开不进入编辑；隐藏工具栏时若处于编辑态自动退出编辑（`isDrawing` 三条件）；
+ *   组 7 与 Android 2.6 对齐：紧凑尺寸（54 / 48 / 335）、以主按钮（面板顶边）为锚点向下展开 / 向上折叠
  *   （下方空间不足时上移到恰好放得下，此后以新顶边为准），仅主按钮按住直接拖动（移动超过 8 逻辑像素、
  *   无需长按、不吸附），松手停当前位置并持久化（java.util.prefs）；
  *   清空按钮点击后弹出轻量 AWT 二次确认弹框（遮罩 + 卡片），确认才调用 `submitLocalClear`；
@@ -143,6 +152,8 @@ internal object DesktopFloatingOverlay {
 
     private var strokesJob: Job? = null
     private var lifecycleJob: Job? = null
+    /** 组 18：订阅控制器 `annotationsHidden`（服务端进程内状态），外部复位时同步本地 UI。 */
+    private var annotationsJob: Job? = null
     private var lastRevision: Long = -1L
     private var lastDrawMs: Long = 0L
 
@@ -205,19 +216,48 @@ internal object DesktopFloatingOverlay {
         runOnEdtAndWait { detachWindows() }
     }
 
-    /** 隐藏开关：隐藏时窗口不可见（不销毁窗口与订阅），恢复后立即显示当前标注。 */
-    fun setHidden(hidden: Boolean) {
+    /**
+     * 隐藏 / 恢复批注层（组 18；首页“隐藏批注层”Switch 与工具栏“隐藏批注层”按钮共用）。
+     *
+     * - 隐藏：置顶层不渲染标注且保持透明穿透（不销毁窗口、不取消订阅；stroke 数据保留），退出编辑（背景 alpha 回到 0
+     *   透明穿透）、工具栏除主按钮 + 隐藏批注层按钮外全部置灰、主按钮只折叠/展开；并通过控制器
+     *   `setAnnotationsHidden(hidden)` 广播浏览器（隐藏标注 + 只读）。
+     * - 恢复：置顶层重新显示当前 strokes、工具栏恢复可点、广播恢复；恢复后若面板仍展开则回到编辑。
+     * 进程内状态、不持久化；关闭置顶批注层 / 停止共享时复位为 `false` 并恢复可见。
+     */
+    fun setAnnotationsHidden(hidden: Boolean) {
+        var broadcast: AirBoardController? = null
         runOnEdtAndWait {
-            if (!_state.value.attached) return@runOnEdtAndWait
-            _state.update { it.copy(hidden = hidden) }
+            val current = _state.value
+            if (!current.attached || current.annotationsHidden == hidden) return@runOnEdtAndWait
+            applyAnnotationsHidden(hidden)
+            broadcast = controller
+        }
+        broadcast?.setAnnotationsHidden(hidden)
+    }
+
+    /**
+     * 隐藏 / 恢复工具栏（组 18；首页“隐藏工具栏”Switch 控制）。
+     * 纯本地状态：只隐藏 / 重新显示工具栏窗口，批注层与标注保持显示，不广播浏览器；隐藏时若处于编辑态自动退出编辑
+     * （`isDrawing = panelExpanded && !annotationsHidden && !toolbarHidden`），恢复后回到之前的展开 / 折叠状态与位置。
+     * 不持久化。
+     */
+    fun setToolbarHidden(hidden: Boolean) {
+        runOnEdtAndWait {
+            val current = _state.value
+            if (!current.attached || current.toolbarHidden == hidden) return@runOnEdtAndWait
+            if (hidden) hideSubPanel()
+            _state.update { it.copy(draw = it.draw.withToolbarHidden(hidden)) }
             applyState()
         }
     }
 
-    /** 观看 ↔ 绘制模式切换（等价工具栏主按钮：折叠 ↔ 展开，同步编辑 / 非编辑）。 */
+    /** 观看 ↔ 绘制模式切换（等价工具栏主按钮：折叠 ↔ 展开，同步编辑 / 非编辑）；隐藏批注层 / 工具栏时拒绝进入编辑。 */
     fun setDrawingMode(drawing: Boolean) {
         runOnEdtAndWait {
-            if (!_state.value.attached) return@runOnEdtAndWait
+            val current = _state.value
+            if (!current.attached) return@runOnEdtAndWait
+            if (drawing && (current.annotationsHidden || current.toolbarHidden)) return@runOnEdtAndWait
             _state.update {
                 it.copy(draw = if (drawing) it.draw.expand() else it.draw.collapse())
             }
@@ -367,7 +407,6 @@ internal object DesktopFloatingOverlay {
         _state.update {
             it.copy(
                 attached = true,
-                hidden = false,
                 message = null,
                 draw = initialDraw,
                 hover = initialHover,
@@ -380,6 +419,7 @@ internal object DesktopFloatingOverlay {
     private fun startSubscriptions(controller: AirBoardController) {
         strokesJob?.cancel()
         lifecycleJob?.cancel()
+        annotationsJob?.cancel()
         strokesJob = scope.launch {
             controller.strokes.collect { snapshot -> renderSnapshot(controller, snapshot) }
         }
@@ -392,6 +432,15 @@ internal object DesktopFloatingOverlay {
                 ) {
                     // 停止共享（首页 / 托盘 / 系统结束采集）：自动移除置顶层，与 Android 悬浮层一致
                     detachWindows()
+                }
+            }
+        }
+        // 组 18：订阅控制器 `annotationsHidden`（服务端进程内状态；停止共享 / 外部复位时同步本地 UI）
+        annotationsJob = scope.launch {
+            controller.annotationsHidden.collect { hidden ->
+                if (overlayView == null) return@collect
+                if (_state.value.annotationsHidden != hidden) {
+                    applyAnnotationsHidden(hidden)
                 }
             }
         }
@@ -417,26 +466,29 @@ internal object DesktopFloatingOverlay {
     }
 
     private fun handleToolbarAction(action: DesktopToolbarAction) {
-        // 主按钮 / 撤销 / 清空不触发 hover 子框；点击这些按钮时若子框打开则隐藏
+        // 主按钮 / 撤销 / 隐藏批注层 / 清空不触发 hover 子框；点击这些按钮时若子框打开则隐藏
         if (desktopOverlayHoverToolForAction(action) == null) hideSubPanel()
+        val availability = overlayToolbarAvailability(_state.value.draw)
         when (action) {
             DesktopToolbarAction.TOGGLE_PANEL -> togglePanel()
-            DesktopToolbarAction.TOOL_PEN -> selectTool(Tool.PEN)
-            DesktopToolbarAction.TOOL_RECT -> selectTool(Tool.RECT)
-            DesktopToolbarAction.TOOL_ARROW -> selectTool(Tool.ARROW)
-            DesktopToolbarAction.TOOL_ERASER -> selectTool(Tool.ERASER)
+            DesktopToolbarAction.TOOL_PEN -> if (availability.toolsEnabled) selectTool(Tool.PEN)
+            DesktopToolbarAction.TOOL_RECT -> if (availability.toolsEnabled) selectTool(Tool.RECT)
+            DesktopToolbarAction.TOOL_ARROW -> if (availability.toolsEnabled) selectTool(Tool.ARROW)
+            DesktopToolbarAction.TOOL_ERASER -> if (availability.toolsEnabled) selectTool(Tool.ERASER)
             DesktopToolbarAction.UNDO -> {
-                // 无可撤销笔画时本地拦截，不发送 undo（规范 2.7 / 3.4）
-                if (_state.value.draw.canUndo) {
+                // 隐藏批注层时置灰；无可撤销笔画时本地拦截，不发送 undo（规范 2.7 / 3.4）
+                if (availability.undoEnabled) {
                     controller?.submitLocalUndo(AppConfig.LOCAL_DESKTOP_OVERLAY_CLIENT_ID)
                 }
             }
 
-            DesktopToolbarAction.CLEAR -> requestClearConfirmation()
+            DesktopToolbarAction.HIDE_ANNOTATIONS -> setAnnotationsHidden(!_state.value.annotationsHidden)
+
+            DesktopToolbarAction.CLEAR -> if (availability.clearEnabled) requestClearConfirmation()
         }
     }
 
-    /** 主按钮：折叠 ↔ 展开，同时同步 非编辑 ↔ 编辑（状态机复用 [FloatingOverlayDrawState.togglePanel]）。 */
+    /** 主按钮：折叠 ↔ 展开；批注层可见时同步 非编辑 ↔ 编辑，隐藏批注层时只折叠/展开、保持非编辑（状态机复用 [FloatingOverlayDrawState.togglePanel]）。 */
     private fun togglePanel() {
         if (!_state.value.attached) return
         _state.update { it.copy(draw = it.draw.togglePanel()) }
@@ -444,8 +496,19 @@ internal object DesktopFloatingOverlay {
     }
 
     private fun selectTool(tool: Tool) {
-        if (!_state.value.attached) return
+        val current = _state.value
+        if (!current.attached || !overlayToolbarAvailability(current.draw).toolsEnabled) return
         _state.update { it.copy(draw = it.draw.selectTool(tool)) }
+        applyState()
+    }
+
+    /** 组 18：同步批注层隐藏状态到本地视图 / 工具栏（已在 EDT；幂等；不重复广播）。 */
+    private fun applyAnnotationsHidden(hidden: Boolean) {
+        if (hidden) {
+            hideSubPanel()
+            toolbarView?.cancelTooltip()
+        }
+        _state.update { it.copy(draw = it.draw.withAnnotationsHidden(hidden)) }
         applyState()
     }
 
@@ -456,7 +519,7 @@ internal object DesktopFloatingOverlay {
     /** 工具栏悬停工具变化（仅画笔/矩形/箭头/橡皮有值）；非工具按钮或离开传 null。 */
     private fun handleHoverToolChanged(tool: Tool?) {
         val current = _state.value
-        if (!current.attached || current.hidden || !current.draw.panelExpanded) return
+        if (!current.attached || current.annotationsHidden || current.toolbarHidden || !current.draw.panelExpanded) return
         stopHoverTimers()
         if (tool != null && desktopOverlayHoverShouldShow(tool, expanded = true, dragging = false)) {
             val sameToolVisible = current.subPanelVisible && current.hoverTool == tool
@@ -506,7 +569,7 @@ internal object DesktopFloatingOverlay {
      */
     private fun handleOverlayPointerMoved(screenX: Int, screenY: Int) {
         val current = _state.value
-        if (!current.attached || current.hidden || !current.hover.subPanelVisible) return
+        if (!current.attached || current.annotationsHidden || current.toolbarHidden || !current.hover.subPanelVisible) return
         val trigger = subPanelTriggerBounds ?: return
         val sub = subPanelWindow?.bounds ?: return
         if (desktopOverlayHoverTransferZoneContains(screenX, screenY, trigger, sub)) {
@@ -536,7 +599,7 @@ internal object DesktopFloatingOverlay {
     /** 延迟结束时的兜底判断：指针若仍处于按钮↔子框通道或子框内（事件丢失/慢速移动）则暂不关闭。 */
     private fun hideSubPanelIfPointerLeft() {
         val current = _state.value
-        if (!current.attached || current.hidden || !current.hover.subPanelVisible) return
+        if (!current.attached || current.annotationsHidden || current.toolbarHidden || !current.hover.subPanelVisible) return
         val trigger = subPanelTriggerBounds
         val sub = subPanelWindow?.bounds
         val pointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
@@ -558,7 +621,7 @@ internal object DesktopFloatingOverlay {
         val subWin = subPanelWindow ?: return
         val screen = overlayScreenBounds ?: return
         val hoverTool = current.hover.subPanelTool ?: current.hoverTool ?: return
-        if (!current.attached || current.hidden || !current.draw.panelExpanded) return
+        if (!current.attached || current.annotationsHidden || current.toolbarHidden || !current.draw.panelExpanded) return
         val action = when (hoverTool) {
             Tool.PEN -> DesktopToolbarAction.TOOL_PEN
             Tool.RECT -> DesktopToolbarAction.TOOL_RECT
@@ -644,7 +707,7 @@ internal object DesktopFloatingOverlay {
         if (confirmingClear) return
         val screen = overlayScreenBounds ?: return
         val current = _state.value
-        if (!current.attached || current.hidden) return
+        if (!current.attached || current.annotationsHidden || !overlayToolbarAvailability(current.draw).clearEnabled) return
         confirmingClear = true
         val dialog = DesktopOverlayConfirmDialog(
             screen = screen,
@@ -727,33 +790,50 @@ internal object DesktopFloatingOverlay {
         saveToolbarPosition()
     }
 
-    /** 按当前状态刷新窗口可见性、背景 alpha（穿透 / 拦截）与工具栏状态。 */
+    /** 按当前状态刷新窗口可见性、背景 alpha（穿透 / 拦截）与工具栏状态（组 18：批注层 / 工具栏两个开关独立）。 */
     private fun applyState() {
         val current = _state.value
         val draw = current.draw
+        val attached = current.attached
+        val annotationsHidden = draw.annotationsHidden
+        val toolbarHidden = draw.toolbarHidden
         val view = overlayView
+        // 组 18：隐藏批注层时不渲染标注（保持窗口透明穿透、不销毁，快照数据保留）；恢复后重绘当前 strokes
+        view?.setAnnotationsHidden(annotationsHidden)
         view?.setTool(draw.tool)
         view?.setLineWidth(current.lineWidth)
         view?.setDrawingMode(draw.mode == FloatingOverlayMode.DRAWING)
 
-        val visible = current.attached && !current.hidden
+        // 置顶层窗口：附加后始终存在且保持可见；隐藏批注层只抑制渲染，不 hide/show JWindow。
+        // Windows AWT 透明 JWindow 在 setVisible(false)→true 后可能丢失每像素 alpha 变成不透明白屏，
+        // 因此仅靠观看态 background alpha=0 保证点击穿透（不销毁窗口、不闪白）。
+        val overlayVisible = attached
+        val toolbarVisible = attached && !toolbarHidden
         // 仅在可见性真正变化时才设置，避免对已显示窗口重复 isVisible=true 触发窗口重排/置前，
         // 把全屏置顶层抬到 hover 子框之上（导致子框仍可见却收不到点击、点击穿透直接开始作画）。
         val overlayWin = overlayWindow
-        if (overlayWin != null && overlayWin.isVisible != visible) overlayWin.isVisible = visible
+        var overlayShown = false
+        if (overlayWin != null && overlayWin.isVisible != overlayVisible) {
+            overlayWin.isVisible = overlayVisible
+            overlayShown = overlayVisible
+        }
         val toolbarWin = toolbarWindow
-        if (toolbarWin != null && toolbarWin.isVisible != visible) toolbarWin.isVisible = visible
+        if (toolbarWin != null && toolbarWin.isVisible != toolbarVisible) {
+            toolbarWin.isVisible = toolbarVisible
+        }
+        // 恢复显示置顶层后确保工具栏仍位于置顶层之上（两者均为 alwaysOnTop 独立窗口），避免工具栏被覆盖
+        if (overlayShown && toolbarVisible) toolbarWin?.toFront()
         val toolbar = toolbarView
         if (toolbar != null) {
             toolbar.render(draw)
-            syncToolbarWindowBounds(toolbar, draw.panelExpanded)
+            if (toolbarVisible) syncToolbarWindowBounds(toolbar, draw.panelExpanded)
         }
-        if (!visible || !draw.panelExpanded) hideSubPanel()
+        if (!toolbarVisible || !draw.panelExpanded || annotationsHidden) hideSubPanel()
         // 子框显示期间始终保持在置顶层与工具栏之上（独立非聚焦窗口，避免任何重排改变层级）
-        if (visible && _state.value.hover.subPanelVisible) subPanelWindow?.toFront()
-        if (!visible) dismissConfirmDialog()
-        // Q9：仅置顶层可见且处于绘制模式时注册全局 Esc 拦截；其余情况不安装（不拦截任何键）
-        if (visible && current.mode == FloatingOverlayMode.DRAWING) {
+        if (toolbarVisible && _state.value.hover.subPanelVisible) subPanelWindow?.toFront()
+        if (!attached || annotationsHidden || !toolbarVisible) dismissConfirmDialog()
+        // Q9：仅在置顶层可见、工具栏可见且处于绘制模式时注册全局 Esc 拦截；其余情况不安装（不拦截任何键）
+        if (attached && current.isDrawing) {
             installEscapeDispatcher()
         } else {
             removeEscapeDispatcher()
@@ -765,13 +845,13 @@ internal object DesktopFloatingOverlay {
      * - 仅置顶层可见时注册（退出绘制 / 隐藏 / 关闭时移除）；
      * - 清空确认弹框打开时：Esc 取消弹框（返回原界面）并消费事件；
      * - 仅在绘制模式拦截 Esc：折叠回观看模式（等价点击主按钮“观看”）并消费事件（返回 true）；
-     * - 非绘制模式或隐藏时不拦截任何按键（返回 false）。
+     * - 非绘制模式（含隐藏批注层 / 隐藏工具栏）或关闭后不拦截任何按键（返回 false）。
      */
     private fun installEscapeDispatcher() {
         if (escapeDispatcher != null) return
         val dispatcher = KeyEventDispatcher { event ->
             val current = _state.value
-            if (!current.attached || current.hidden) {
+            if (!current.attached) {
                 return@KeyEventDispatcher false
             }
             if (event.id != KeyEvent.KEY_PRESSED || event.keyCode != KeyEvent.VK_ESCAPE) {
@@ -781,7 +861,7 @@ internal object DesktopFloatingOverlay {
                 dismissConfirmDialog()
                 return@KeyEventDispatcher true
             }
-            if (current.mode != FloatingOverlayMode.DRAWING) {
+            if (!current.isDrawing) {
                 return@KeyEventDispatcher false
             }
             setDrawingMode(false)
@@ -802,6 +882,8 @@ internal object DesktopFloatingOverlay {
         strokesJob = null
         lifecycleJob?.cancel()
         lifecycleJob = null
+        annotationsJob?.cancel()
+        annotationsJob = null
         removeEscapeDispatcher()
         stopHoverTimers()
         subPanelTriggerBounds = null
@@ -814,6 +896,9 @@ internal object DesktopFloatingOverlay {
         val window = overlayWindow
         val toolbar = toolbarWindow
         val subPanel = subPanelWindow
+        // 组 18：关闭置顶批注层时若批注层处于隐藏状态，恢复服务端可见（浏览器同步恢复），不把隐藏状态带到下一次共享
+        val restoreAnnotations = _state.value.annotationsHidden
+        val previousController = controller
         overlayWindow = null
         overlayView = null
         toolbarWindow = null
@@ -842,11 +927,13 @@ internal object DesktopFloatingOverlay {
         _state.update {
             it.copy(
                 attached = false,
-                hidden = false,
                 draw = FloatingOverlayDrawState(),
                 hover = DesktopOverlayHoverState(),
                 message = null,
             )
+        }
+        if (restoreAnnotations) {
+            previousController?.setAnnotationsHidden(false)
         }
     }
 

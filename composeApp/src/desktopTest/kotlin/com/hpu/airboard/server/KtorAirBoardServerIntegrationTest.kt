@@ -28,6 +28,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,6 +60,15 @@ class KtorAirBoardServerIntegrationTest {
     }
 
     private fun randomBasePort(): Int = 21000 + Random.nextInt(400) * 10
+
+    private suspend fun waitUntil(timeoutMs: Long = 3000, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            kotlinx.coroutines.delay(10)
+        }
+        fail("等待服务端状态超时（${timeoutMs}ms）")
+    }
 
     private fun get(port: Int, path: String, method: String = "GET"): HttpResponse<ByteArray> {
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
@@ -370,6 +380,100 @@ class KtorAirBoardServerIntegrationTest {
             }
             assertTrue(sawRateLimited, "同一 IP 失败达到 10 次后应触发 RATE_LIMITED")
             assertEquals(4005, closeCode)
+        } finally {
+            clients.forEach { it.abort() }
+            runCatching { server.stop() }
+        }
+    }
+
+    @Test
+    fun annotationsHiddenCombinationMatrixForceFinishAndReconnectSync() = runBlocking {
+        val running = startServer()
+        val server = running.server
+        val session = running.session
+        val uri = URI.create("ws://127.0.0.1:${session.port}/ws")
+        val clients = ArrayList<TestWsClient>()
+        try {
+            val a = TestWsClient(uri).connect().also { clients += it }
+            a.send(helloJson(session.pairingCode, name = "A"))
+            val snapA = a.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+            assertTrue(snapA.contains("\"allowAnnotation\":true"), snapA)
+            assertFalse(server.annotationsHidden.value)
+            assertTrue(server.status.value.allowAnnotation)
+
+            // 组合 1：user=true × hidden=false → allowAnnotation=true，annotationsVisible 缺省 true（序列化省略）
+            server.setAnnotationsHidden(false)
+            val combo1 = a.awaitMessage { it.contains("permission_update") }
+            assertTrue(combo1.contains("\"allowAnnotation\":true"), combo1)
+            assertFalse(combo1.contains("annotationsVisible"), combo1)
+
+            // 先创建一条进行中笔画，验证隐藏时先强制结束再广播 permission_update
+            val active = "itest-hidden-active-01"
+            a.send("""{"type":"draw_start","strokeId":"$active","tool":"pen","lineWidth":4,"point":{"x":0.1,"y":0.1}}""")
+            waitUntil { server.strokes.value.strokes.any { it.strokeId == active } }
+
+            // 组合 2：user=true × hidden=true → allowAnnotation=false + annotationsVisible=false；强制结束进行中笔画
+            server.setAnnotationsHidden(true)
+            val forcedEnd = a.awaitMessage { it.contains("draw_relay") && it.contains(active) && it.contains("\"event\":\"end\"") }
+            assertTrue(forcedEnd.contains("\"clientId\":\""), forcedEnd)
+            val combo2 = a.awaitMessage { it.contains("permission_update") }
+            assertTrue(combo2.contains("\"allowAnnotation\":false"), combo2)
+            assertTrue(combo2.contains("\"annotationsVisible\":false"), combo2)
+            assertTrue(server.annotationsHidden.value)
+            assertFalse(server.status.value.allowAnnotation)
+            assertTrue(server.strokes.value.strokes.single { it.strokeId == active }.finished, "隐藏批注层应强制结束进行中笔画")
+            assertEquals(1, server.strokes.value.strokes.size, "隐藏批注层不清空已有笔画数据")
+
+            // 隐藏期间浏览器绘制被拒绝（ANNOTATION_DISABLED），连接保持
+            a.send("""{"type":"draw_start","strokeId":"itest-hidden-blocked-01","tool":"pen","lineWidth":4,"point":{"x":0.2,"y":0.2}}""")
+            assertTrue(a.awaitMessage { it.contains("ANNOTATION_DISABLED") }.isNotEmpty())
+
+            // 隐藏期间新接入浏览器：state_snapshot(allowAnnotation=false) 后立即收到 permission_update(false, false)
+            val b = TestWsClient(uri).connect().also { clients += it }
+            b.send(helloJson(session.pairingCode, name = "B"))
+            val snapB = b.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+            assertTrue(snapB.contains("\"allowAnnotation\":false"), snapB)
+            val lateSync = b.awaitMessage { it.contains("permission_update") }
+            assertTrue(lateSync.contains("\"allowAnnotation\":false"), lateSync)
+            assertTrue(lateSync.contains("\"annotationsVisible\":false"), lateSync)
+
+            // 组合 4：user=false × hidden=true → 隐藏期间关闭“允许浏览器标注”，仍为 (false, 隐藏)
+            server.setAllowAnnotation(false)
+            val combo4 = a.awaitMessage { it.contains("permission_update") }
+            assertTrue(combo4.contains("\"allowAnnotation\":false"), combo4)
+            assertTrue(combo4.contains("\"annotationsVisible\":false"), combo4)
+
+            // 组合 3：user=false × hidden=false → 恢复可见但仍只读（保留用户设置 false，不清零为 true）
+            server.setAnnotationsHidden(false)
+            val combo3 = a.awaitMessage { it.contains("permission_update") }
+            assertTrue(combo3.contains("\"allowAnnotation\":false"), combo3)
+            assertFalse(combo3.contains("annotationsVisible"), combo3)
+            assertFalse(server.annotationsHidden.value)
+            assertFalse(server.status.value.allowAnnotation)
+            assertTrue(server.strokes.value.strokes.any { it.strokeId == active }, "恢复显示后历史笔画数据仍在")
+            assertTrue(b.awaitMessage { it.contains("permission_update") }.contains("\"allowAnnotation\":false"))
+            a.send("""{"type":"draw_start","strokeId":"itest-still-readonly-01","tool":"pen","lineWidth":4,"point":{"x":0.3,"y":0.3}}""")
+            assertTrue(a.awaitMessage { it.contains("ANNOTATION_DISABLED") }.isNotEmpty())
+
+            // 用户重新开启“允许浏览器标注” → 回到 (true, 可见)
+            server.setAllowAnnotation(true)
+            val restored = a.awaitMessage { it.contains("permission_update") }
+            assertTrue(restored.contains("\"allowAnnotation\":true"), restored)
+            assertFalse(restored.contains("annotationsVisible"), restored)
+            assertTrue(server.status.value.allowAnnotation)
+
+            // 停止服务：隐藏状态不持久化，服务重启默认 false / 允许标注
+            server.setAnnotationsHidden(true)
+            a.awaitMessage { it.contains("permission_update") && it.contains("\"annotationsVisible\":false") }
+            assertTrue(server.annotationsHidden.value)
+            server.stop()
+            assertFalse(server.annotationsHidden.value)
+            assertTrue(server.status.value.allowAnnotation)
+            val restarted = server.start(ServerConfig(bindHost = "127.0.0.1", preferredPort = randomBasePort(), portAttempts = 20))
+            assertIs<ServerStartResult.Started>(restarted)
+            assertFalse(server.annotationsHidden.value)
+            assertTrue(server.status.value.allowAnnotation)
+            assertTrue(server.currentStatus().allowAnnotation)
         } finally {
             clients.forEach { it.abort() }
             runCatching { server.stop() }

@@ -67,6 +67,13 @@ interface AirBoardServer {
     val clientCount: StateFlow<Int>
 
     /**
+     * 批注层是否被发起端隐藏（工具栏“隐藏批注层”按钮 / 首页“隐藏悬浮批注层”开关）。
+     * 进程内状态，不持久化；停止共享、重启服务或重新进入服务时恢复为 `false`（可见）。
+     * 隐藏期间 `/status.allowAnnotation` 为 `false`，浏览器收到 `permission_update(annotationsVisible=false)`。
+     */
+    val annotationsHidden: StateFlow<Boolean>
+
+    /**
      * 最近一次 `/status` 或 `/frame.jpg` HTTP 请求的时间（epoch 毫秒；`0` 表示尚未收到）。
      * 用于判断“近期是否有人在看”，与 [clientCount] 一起决定无客户端时是否暂停采集。
      */
@@ -86,6 +93,13 @@ interface AirBoardServer {
 
     /** 发起端切换“允许/禁止浏览器标注”；应按协议先强制结束进行中笔画再广播 permission_update。 */
     suspend fun setAllowAnnotation(allowed: Boolean)
+
+    /**
+     * 发起端隐藏 / 恢复批注层（与“允许浏览器标注”独立：`allowAnnotationUser` 保留用户开关设置）。
+     * - `hidden = true`：广播 `permission_update(allowAnnotation=false, annotationsVisible=false)`，并强制结束进行中笔画；
+     * - `hidden = false`：广播 `permission_update(allowAnnotation = allowAnnotationUser, annotationsVisible=true)`。
+     */
+    suspend fun setAnnotationsHidden(hidden: Boolean)
 
     // ------------------------------------------------------------------------
     // 发起端本地提交入口（Phase 3-2 子批次 1：Android 悬浮层；Phase 3-3：PC 桌面置顶批注层）
@@ -213,12 +227,19 @@ class PlaceholderAirBoardServer : AirBoardServer {
     /** 占位实现不接受 WS 连接，客户端数恒为 0；也不记录 HTTP 活动。 */
     override val clientCount: StateFlow<Int> = MutableStateFlow(0)
 
+    private val _annotationsHidden = MutableStateFlow(false)
+    override val annotationsHidden: StateFlow<Boolean> = _annotationsHidden.asStateFlow()
+
+    private var allowAnnotationUser: Boolean = true
+
     override fun setSharing(sharing: Boolean) {
         _status.value = _status.value.copy(sharing = sharing)
     }
 
     override suspend fun start(config: ServerConfig): ServerStartResult {
         _state.value = ServerState.Starting
+        allowAnnotationUser = config.allowAnnotationByDefault
+        _annotationsHidden.value = false
         val message = "Ktor 本地服务尚未接入（当前为占位实现）"
         _state.value = ServerState.Error(message)
         _status.value = _status.value.copy(
@@ -233,13 +254,21 @@ class PlaceholderAirBoardServer : AirBoardServer {
         _state.value = ServerState.Stopped
         _status.value = ServerStatus()
         _strokes.value = emptySnapshot
+        _annotationsHidden.value = false
+        allowAnnotationUser = true
         frameCache.clear()
     }
 
     override suspend fun currentStatus(): ServerStatus = _status.value
 
     override suspend fun setAllowAnnotation(allowed: Boolean) {
-        _status.value = _status.value.copy(allowAnnotation = allowed)
+        allowAnnotationUser = allowed
+        _status.value = _status.value.copy(allowAnnotation = allowAnnotationUser && !_annotationsHidden.value)
+    }
+
+    override suspend fun setAnnotationsHidden(hidden: Boolean) {
+        _annotationsHidden.value = hidden
+        _status.value = _status.value.copy(allowAnnotation = allowAnnotationUser && !hidden)
     }
 
     override suspend fun submitLocalDrawStart(

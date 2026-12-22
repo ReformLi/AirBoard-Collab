@@ -35,7 +35,7 @@
   │ ───────────────────────────► │ 串行写入 StrokeStore，revision + 1
   │ ◄─────────────────────────── │ draw_relay / undo_ack / clear_ack（广播给其他/全部客户端）
   │                              │
-  │ ◄─────────────────────────── │ permission_update（发起端允许/禁止浏览器标注）
+  │ ◄─────────────────────────── │ permission_update（发起端允许/禁止浏览器标注、隐藏/恢复批注层）
   │ ◄─────────────────────────── │ error（非致命业务错误，连接通常保持）
 ```
 
@@ -130,7 +130,7 @@ X-Frame-Height: 540
 | `frameSeq` | int64 | 帧序号，每写入一帧递增；启用变化检测后仅画面显著变化（首帧或检测到变化）才写入并递增，无变化时保持不变；无帧时为 `0`。 |
 | `frameWidth` / `frameHeight` | int | 当前帧像素尺寸；无帧时为 `0`。 |
 | `clients` | int | 已认证的浏览器客户端数量（按 `clientId` 去重）。 |
-| `allowAnnotation` | bool | 是否允许浏览器绘制标注。 |
+| `allowAnnotation` | bool | 是否允许浏览器绘制标注（有效值；批注层隐藏期间为 `false`，见 5.6）。 |
 | `port` | int | 实际监听端口（端口避让后的结果）。 |
 | `addresses` | string[] | 发起端局域网 IPv4 地址列表（可能为空）。 |
 | `uptimeMs` | int64 | 服务启动至今的毫秒数。 |
@@ -281,7 +281,7 @@ X-Frame-Height: 540
 
 ### 5.2 `state_snapshot`（服务端 → 客户端）
 
-认证成功后服务端发送的第一条消息；也可用于调试端点主动触发全量同步（当前版本仅认证时发送）。
+认证成功后服务端发送的第一条消息；也可用于调试端点主动触发全量同步（当前版本仅认证时发送）。批注层隐藏状态不占用快照字段，由服务端在快照后立即向该连接补发 `permission_update` 同步（见 5.6）。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -479,17 +479,25 @@ X-Frame-Height: 540
 | `type` | `"permission_update"` | 消息类型。 |
 | `allowAnnotation` | bool | `true`：允许浏览器绘制；`false`：浏览器进入只读观看模式。 |
 | `revision` | int64 | 变更后的状态版本号。 |
+| `annotationsVisible` | bool（可选） | 批注层是否可见，缺省 `true`。`false`：发起端隐藏了批注层，浏览器隐藏 canvas 标注且不可绘制；`true`：批注层可见。向后兼容：老服务端/未携带该字段时按 `true` 处理；老客户端忽略该未知字段即可。 |
 
 ```json
 { "type": "permission_update", "allowAnnotation": false, "revision": 18 }
+{ "type": "permission_update", "allowAnnotation": false, "annotationsVisible": false, "revision": 19 }
 ```
+
+字段省略约定：因协议 JSON 使用 `encodeDefaults = false`，`annotationsVisible = true`（默认）时服务端不输出该字段，仅在隐藏批注层（`false`）时显式输出。
 
 语义：
 
-- `false` 时，服务端先对**所有进行中的笔画**以最后有效点强制结束（每结束一条：`revision + 1`，并向全部客户端（含所有者）广播对应 `draw_relay{event:"end"}`），再广播 `permission_update`；已有已完成笔画保留。
-- `false` 期间，客户端发送的 `draw_start` / `draw_move` / `draw_end` / `undo` / `clear_all` 一律拒绝，仅向请求者返回 `error{code:"ANNOTATION_DISABLED"}`，不改变状态、不广播；连接保持。
-- 浏览器收到 `false` 后立即禁用工具栏与画布指针事件、取消未完成的本地手势；收到 `true` 后恢复。
-- `permission_update` 仅作用于 WebSocket 客户端（浏览器）；发起端（Android 悬浮批注层）作为共享发起方不受 `allowAnnotation` 限制，仍可在本地绘制与撤销/清空，其提交走与服务端相同状态机并广播 `draw_relay` / `undo_ack` / `clear_ack`（`clientId` 固定为 `android-overlay`，详见 5.9）。
+- 有效标注权限 = `allowAnnotation && annotationsVisible`。服务端内部拆分为两个状态：`allowAnnotationUser`（首页“浏览器标注”开关，用户设置）与 `annotationsHidden`（工具栏“隐藏批注层”按钮，进程内状态、不持久化，服务启动/停止恢复 `false`）；广播值 `allowAnnotation = allowAnnotationUser && !annotationsHidden`、`annotationsVisible = !annotationsHidden`。
+  - 隐藏批注层：`annotationsHidden = true` → 广播 `allowAnnotation=false, annotationsVisible=false`；
+  - 恢复批注层：`annotationsHidden = false` → 广播 `annotationsVisible=true`，`allowAnnotation` 恢复为 `allowAnnotationUser`（保留用户此前设置）。
+- 有效 `allowAnnotation` 为 `false`（“允许浏览器标注”关闭或批注层隐藏）时，服务端先对**所有进行中的笔画**以最后有效点强制结束（每结束一条：`revision + 1`，并向全部客户端（含所有者）广播对应 `draw_relay{event:"end"}`），再广播 `permission_update`；已有已完成笔画保留（隐藏批注层时数据仍保留在服务端，仅浏览器不显示）。
+- 有效 `allowAnnotation=false` 期间，客户端发送的 `draw_start` / `draw_move` / `draw_end` / `undo` / `clear_all` 一律拒绝，仅向请求者返回 `error{code:"ANNOTATION_DISABLED"}`，不改变状态、不广播；连接保持。
+- 浏览器收到 `allowAnnotation=false` 后立即禁用工具栏与画布指针事件、取消未完成的本地手势；收到 `true` 后恢复。收到 `annotationsVisible=false` 时隐藏 canvas 标注（本地 `strokes` 数据保留，不清空状态）、顶栏徽标复用“只读观看”、工具栏保持禁用；收到 `annotationsVisible=true` 后按原数据显示标注，并按 `allowAnnotation` 决定是否恢复绘制。
+- 批注层隐藏期间新认证或重连的浏览器：服务端发送 `state_snapshot`（其中 `allowAnnotation` 为有效值 `false`）后，会立即向该连接补发一条 `permission_update{allowAnnotation:false, annotationsVisible:false}`，使隐藏状态同步生效；`state_snapshot` 不新增字段、既有字段语义不变（缺失 `annotationsVisible` 时按 `true` 处理）。
+- `permission_update` 仅作用于 WebSocket 客户端（浏览器）；发起端（Android 悬浮批注层 / PC 置顶批注层）作为共享发起方不受 `allowAnnotation` 限制，仍可在本地绘制与撤销/清空，其提交走与服务端相同状态机并广播 `draw_relay` / `undo_ack` / `clear_ack`（`clientId` 固定为 `android-overlay` / `desktop-overlay`，详见 5.9）。批注层隐藏时发起端本地由工具栏控制不显示标注，属于本地 UI 行为。
 - 客户端不得发送该消息；服务端收到来自客户端的 `permission_update` 按 `INVALID_MESSAGE` 处理。
 
 ### 5.7 `error`（服务端 → 单个客户端）
@@ -519,7 +527,7 @@ X-Frame-Height: 540
 | `SUPERSEDED` | 相同 `clientId` 的新连接接管会话 | 关闭 `4003` |
 | `MESSAGE_TOO_LARGE` | 单条文本消息超过 65536 字节 | 关闭 `4004` |
 | `RATE_LIMITED` | 认证失败次数超限，或短时间消息速率异常 | 认证场景关闭 `4005`；连接内限流可仅返回错误并保持 |
-| `ANNOTATION_DISABLED` | `allowAnnotation=false` 期间发送绘制/撤销/清空 | 保持连接 |
+| `ANNOTATION_DISABLED` | 有效 `allowAnnotation=false`（“允许浏览器标注”关闭或批注层隐藏 `annotationsVisible=false`）期间发送绘制/撤销/清空 | 保持连接 |
 | `STROKE_LIMIT_REACHED` | 笔画数已达 `MAX_STROKES = 2000`，无法再新增笔画 | 保持连接 |
 | `STROKE_ID_CONFLICT` | `draw_start` 的 `strokeId` 已被其他客户端占用 | 保持连接 |
 | `STROKE_NOT_OWNED` | 对不属于自己的已存在笔画发送 `draw_move` / `draw_end` | 保持连接 |
@@ -638,7 +646,7 @@ X-Frame-Height: 540
 - 单文件、零构建、零 CDN/外链；内联 CSS 与 JS。
 - 状态：`connecting / connected / reconnecting / disconnected / auth_failed`；顶栏状态胶囊与遮罩同步显示。
 - 画面：服务端在 `GET /` 页面内联注入 `window.__AIRBOARD_BOOT__.frameToken`；配对成功后以递归 `setTimeout` 轮询 `/frame.jpg?token=<frameToken>`（约 200ms 间隔，不并发重叠请求）；`fetch` + `Blob` 生成对象 URL，加载后回收旧 URL；`503` 显示“等待画面”，`403` 提示刷新页面，网络错误/异常状态退避到约 800ms。
-- 画布：`<canvas>` 绝对定位覆盖在 `<img>` 上，尺寸与画面显示矩形一致；监听 `ResizeObserver` / `window.resize` 重新设置缓冲区并重绘；使用 `requestAnimationFrame` 合并重绘。
+- 画布：`<canvas>` 绝对定位覆盖在 `<img>` 上，尺寸与画面显示矩形一致；监听 `ResizeObserver` / `window.resize` 重新设置缓冲区并重绘；使用 `requestAnimationFrame` 合并重绘。收到 `permission_update.annotationsVisible=false` 时仅清空画布绘制（保留本地 `strokes` 数据，不删除状态），恢复 `true` 后重绘；隐藏期间 `canDraw()` 为 `false`、顶栏徽标显示“只读观看”。
 - 输入：Pointer Events 同时支持鼠标/触控/手写笔；`touch-action: none`；本地笔画采用乐观渲染；采样最小归一化距离约 `0.0015`。
 - 禁止外部请求：字体使用系统字体栈，图标使用内联 SVG。
 

@@ -12,6 +12,7 @@ import java.awt.geom.Rectangle2D
 internal enum class DesktopOverlayIcon {
     PENCIL,
     EYE,
+    EYE_OFF,
     MAIN,
     PEN,
     RECT,
@@ -28,7 +29,8 @@ internal enum class DesktopOverlayIcon {
  * 调用方传入逻辑坐标下的左上角（画布已按 `scale` 放大），图标颜色由 [color] 指定。
  * 路径数据与 `composeApp/src/androidMain/res/drawable/ic_overlay_*.xml`（含 `src/main/res/drawable/ic_overlay_main.xml`）保持同源；
  * CLEAR 为 PC 端末尾“清空”按钮新增的垃圾桶图标（Android 清空入口在设置弹框内，无独立图标）；
- * EYE 为历史保留图标，组 10 起 PC 展开态主按钮改用 MAIN 三横线（与 Android 组 9 一致）。
+ * EYE / EYE_OFF 为组 18“隐藏批注层”按钮图标（可见态眼睛斜线 / 隐藏态眼睛，与 Android `ic_overlay_eye` / `ic_overlay_eye_off` 同源）；
+ * EYE 曾用于展开态主按钮，组 10 起 PC 展开态主按钮改用 MAIN 三横线（与 Android 组 9 一致）。
  */
 internal object DesktopOverlayIcons {
 
@@ -54,6 +56,7 @@ internal object DesktopOverlayIcons {
             when (icon) {
                 DesktopOverlayIcon.PENCIL -> paintPencil(g)
                 DesktopOverlayIcon.EYE -> paintEye(g)
+                DesktopOverlayIcon.EYE_OFF -> paintEyeOff(g)
                 DesktopOverlayIcon.MAIN -> paintMain(g)
                 DesktopOverlayIcon.PEN -> paintPen(g)
                 DesktopOverlayIcon.RECT -> paintRect(g)
@@ -102,6 +105,17 @@ internal object DesktopOverlayIcons {
         g.draw(lens)
         // 瞳孔：M12,9 A3,3 0 1,1 12,15 A3,3 0 1,1 12,9 Z
         g.draw(Ellipse2D.Double(9.0, 9.0, 6.0, 6.0))
+    }
+
+    private fun paintEyeOff(g: Graphics2D) {
+        paintEye(g)
+        // 斜线：M4,4 L20,20（与 Android ic_overlay_eye_off.xml 同源）
+        g.draw(
+            Path2D.Double().apply {
+                moveTo(4.0, 4.0)
+                lineTo(20.0, 20.0)
+            },
+        )
     }
 
     private fun paintMain(g: Graphics2D) {

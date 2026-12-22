@@ -74,6 +74,12 @@ class AirBoardController(
     /** 标注状态流（发起端本地 Canvas 渲染使用）。 */
     val strokes: StateFlow<StrokeSnapshot> = server.strokes
 
+    /**
+     * 批注层是否被发起端隐藏（工具栏“隐藏批注层”按钮 / 首页“隐藏悬浮批注层”开关）。
+     * 进程内状态，不持久化；停止共享或重启服务后恢复 false（可见）。
+     */
+    val annotationsHidden: StateFlow<Boolean> = server.annotationsHidden
+
     private var pumpJob: Job? = null
 
     /**
@@ -132,6 +138,7 @@ class AirBoardController(
 
                     is LocalOverlayCommand.Undo -> server.submitLocalUndo(clientId = command.clientId)
                     is LocalOverlayCommand.Clear -> server.submitLocalClear(clientId = command.clientId)
+                    is LocalOverlayCommand.SetAnnotationsHidden -> server.setAnnotationsHidden(command.hidden)
                 }
             }
         }
@@ -213,6 +220,16 @@ class AirBoardController(
         localOverlayCommands.trySend(LocalOverlayCommand.Clear(clientId))
     }
 
+    /**
+     * 本地隐藏 / 恢复批注层（工具栏“隐藏批注层”按钮、首页“隐藏悬浮批注层”开关）：
+     * 走与本地绘制相同的单消费者命令队列以保证与在途笔画命令的顺序（先结束进行中笔画再隐藏），
+     * 由服务端更新 `annotationsHidden` 并向全部浏览器广播 permission_update。服务未运行时忽略。
+     */
+    fun setAnnotationsHidden(hidden: Boolean) {
+        if (server.state.value !is ServerState.Running) return
+        localOverlayCommands.trySend(LocalOverlayCommand.SetAnnotationsHidden(hidden))
+    }
+
     private sealed interface LocalOverlayCommand {
         data class Start(
             val clientId: String,
@@ -230,6 +247,8 @@ class AirBoardController(
         data class Undo(val clientId: String) : LocalOverlayCommand
 
         data class Clear(val clientId: String) : LocalOverlayCommand
+
+        data class SetAnnotationsHidden(val hidden: Boolean) : LocalOverlayCommand
     }
 
     /** 首页主按钮：开始共享。重复点击/进行中点击会被忽略。 */

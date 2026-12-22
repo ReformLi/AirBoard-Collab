@@ -21,6 +21,7 @@ class DesktopOverlayHoverUiTest {
         assertEquals(Tool.ERASER, desktopOverlayHoverToolForAction(DesktopToolbarAction.TOOL_ERASER))
         assertNull(desktopOverlayHoverToolForAction(DesktopToolbarAction.TOGGLE_PANEL))
         assertNull(desktopOverlayHoverToolForAction(DesktopToolbarAction.UNDO))
+        assertNull(desktopOverlayHoverToolForAction(DesktopToolbarAction.HIDE_ANNOTATIONS))
         assertNull(desktopOverlayHoverToolForAction(DesktopToolbarAction.CLEAR))
     }
 

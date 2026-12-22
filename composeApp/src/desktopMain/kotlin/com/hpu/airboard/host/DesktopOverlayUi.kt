@@ -45,24 +45,30 @@ data class DesktopOverlayEntryUi(
     val primaryLabel: String,
     /** 主按钮是否可用。 */
     val primaryEnabled: Boolean,
-    /** 仅已开启（[DesktopOverlayEntryStatus.ACTIVE] / [DesktopOverlayEntryStatus.HIDDEN]）时显示“隐藏置顶批注层”开关。 */
+    /** 仅已开启（[DesktopOverlayEntryStatus.ACTIVE] / [DesktopOverlayEntryStatus.HIDDEN]）时同时显示两个独立开关（隐藏批注层 / 隐藏工具栏）。 */
     val hideToggleVisible: Boolean = false,
 )
 
 /**
  * 计算 Desktop 置顶批注层入口的展示状态。
  *
+ * 组 18：原单个“隐藏置顶批注层”开关拆为两个独立开关（与 Android 组 2 语义一致）：
+ * - [annotationsHidden]：隐藏批注层（与工具栏“隐藏批注层”按钮共用，同步服务端并广播浏览器；决定状态是否为“已隐藏”）；
+ * - [toolbarHidden]：隐藏工具栏（纯本地，不影响状态文字，批注层仍显示）。
+ *
  * @param supported 当前系统是否支持透明置顶窗口（不支持时优先展示“不支持”状态）；
  * @param isSharing 当前是否处于共享中（本地服务运行）；
  * @param overlayAttached 置顶层窗口是否已创建并附加；
- * @param overlayHidden 用户是否开启了“隐藏置顶批注层”开关（默认 false）；
+ * @param annotationsHidden 用户是否开启了“隐藏批注层”开关（默认 false；应与服务端 `annotationsHidden` 一致）；
+ * @param toolbarHidden 用户是否开启了“隐藏工具栏”开关（默认 false；纯本地状态）；
  * @param enabled 是否允许交互（启动中 / 停止中为 false，按钮禁用但文案不变）。
  */
 internal fun desktopOverlayEntryUi(
     supported: Boolean,
     isSharing: Boolean,
     overlayAttached: Boolean,
-    overlayHidden: Boolean,
+    annotationsHidden: Boolean,
+    toolbarHidden: Boolean = false,
     enabled: Boolean = true,
     passThroughSupported: Boolean = true,
 ): DesktopOverlayEntryUi = when {
@@ -75,10 +81,14 @@ internal fun desktopOverlayEntryUi(
         hideToggleVisible = false,
     )
 
-    overlayAttached && overlayHidden -> DesktopOverlayEntryUi(
+    overlayAttached && annotationsHidden -> DesktopOverlayEntryUi(
         status = DesktopOverlayEntryStatus.HIDDEN,
         statusLabel = "已隐藏",
-        hint = "置顶批注层已隐藏：屏幕上不显示标注，采集画面也不含标注。",
+        hint = if (toolbarHidden) {
+            "置顶批注层已隐藏：屏幕上不显示标注，浏览器端同步隐藏且当前为只读观看；悬浮工具栏也已隐藏，可从本卡片重新显示或关闭。"
+        } else {
+            "置顶批注层已隐藏：屏幕上不显示标注，浏览器端同步隐藏且当前为只读观看；标注数据仍保留，重新打开“隐藏批注层”即可恢复。"
+        },
         primaryLabel = "关闭置顶批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,
@@ -87,7 +97,11 @@ internal fun desktopOverlayEntryUi(
     overlayAttached -> DesktopOverlayEntryUi(
         status = DesktopOverlayEntryStatus.ACTIVE,
         statusLabel = "显示中",
-        hint = "置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
+        hint = if (toolbarHidden) {
+            "置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；悬浮工具栏当前已隐藏（可打开“隐藏工具栏”开关恢复）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。"
+        } else {
+            "置顶批注层已显示：浏览器与 Android 端标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。"
+        },
         primaryLabel = "关闭置顶批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,
@@ -150,9 +164,9 @@ internal const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCALE: Float = 1.5f
 /** 工具栏面板占屏幕面积上限（裁决 Q10：不超过约 30%）。 */
 private const val DESKTOP_OVERLAY_TOOLBAR_MAX_SCREEN_AREA_FRACTION: Double = 0.30
 
-/** 竖排工具栏展开态基准面板尺寸（未放大时的逻辑尺寸，组 7 与 Android 2.6 一致）：宽 54 = 内边距 10 + 按钮 44，高 294 = 按钮 7×38 + 间距 6×3 + 内边距 10。 */
+/** 竖排工具栏展开态基准面板尺寸（未放大时的逻辑尺寸，组 7 与 Android 2.6 一致）：宽 54 = 内边距 10 + 按钮 44，高 335 = 按钮 8×38 + 间距 7×3 + 内边距 10（组 18 PC 新增“隐藏批注层”按钮）。 */
 private const val DESKTOP_OVERLAY_TOOLBAR_BASE_WIDTH: Int = 54
-private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 294
+private const val DESKTOP_OVERLAY_TOOLBAR_BASE_HEIGHT: Int = 335
 
 /**
  * 计算工具栏生效缩放因子（裁决 Q10 / P6）：

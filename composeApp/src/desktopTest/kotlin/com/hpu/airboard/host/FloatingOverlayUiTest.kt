@@ -64,7 +64,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = true,
             supported = false,
         )
@@ -80,7 +80,7 @@ class FloatingOverlayUiTest {
             permissionGranted = false,
             isSharing = false,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             supported = false,
         )
         assertEquals(
@@ -97,7 +97,7 @@ class FloatingOverlayUiTest {
             permissionGranted = false,
             isSharing = false,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = false,
         )
         assertEquals(FloatingOverlayEntryStatus.NEED_PERMISSION, ui.status)
@@ -114,7 +114,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = false,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = true,
         )
         assertEquals(FloatingOverlayEntryStatus.WAITING_FOR_SHARING, notSharing.status)
@@ -127,7 +127,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = true,
         )
         assertEquals(FloatingOverlayEntryStatus.READY_TO_SHOW, ready.status)
@@ -139,7 +139,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = false,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = false,
         )
         assertFalse(busy.primaryEnabled, "启动中/停止中（busy）应禁用开启按钮")
@@ -151,7 +151,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = true,
         )
         assertEquals(FloatingOverlayEntryStatus.ACTIVE, ui.status)
@@ -167,7 +167,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = true,
+            annotationsHidden = true,
             enabled = true,
         )
         assertEquals(FloatingOverlayEntryStatus.HIDDEN, hidden.status)
@@ -180,7 +180,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = true,
+            annotationsHidden = true,
             enabled = false,
         )
         assertFalse(busy.primaryEnabled, "停止中（busy）应禁用关闭按钮")
@@ -193,7 +193,7 @@ class FloatingOverlayUiTest {
             permissionGranted = true,
             isSharing = true,
             overlayAttached = true,
-            overlayHidden = false,
+            annotationsHidden = false,
             enabled = true,
         )
         assertEquals(FloatingOverlayEntryStatus.ACTIVE, active.status)
@@ -214,6 +214,80 @@ class FloatingOverlayUiTest {
         // 边界：顶部越界夹到 0；面板高于屏幕可用区时贴顶
         assertEquals(0, overlayToolbarYKeepingTop(anchorY = -20, panelHeight = 48, screenHeight = 1200))
         assertEquals(0, overlayToolbarYKeepingTop(anchorY = 500, panelHeight = 2000, screenHeight = 1200))
+    }
+
+    @Test
+    fun overlayVisibilityTwoTogglesAreIndependentAndResetToVisible() {
+        val initial = FloatingOverlayVisibility()
+        assertTrue(initial.annotationsVisible, "默认批注层可见")
+        assertTrue(initial.toolbarVisible, "默认工具栏显示")
+        assertFalse(initial.annotationsHidden)
+        assertFalse(initial.toolbarHidden)
+
+        // 仅隐藏批注层：工具栏保持显示
+        val annotationsOnly = initial.withAnnotationsHidden(true)
+        assertFalse(annotationsOnly.annotationsVisible)
+        assertTrue(annotationsOnly.toolbarVisible, "隐藏批注层不影响工具栏开关")
+        assertEquals(annotationsOnly, annotationsOnly.withAnnotationsHidden(true), "重复设置幂等")
+        assertEquals(initial, annotationsOnly.withAnnotationsHidden(false), "恢复批注层")
+
+        // 仅隐藏工具栏：批注层保持可见
+        val toolbarOnly = initial.withToolbarHidden(true)
+        assertTrue(toolbarOnly.annotationsVisible, "隐藏工具栏不影响批注层开关")
+        assertFalse(toolbarOnly.toolbarVisible)
+        assertEquals(toolbarOnly, toolbarOnly.withToolbarHidden(true), "重复设置幂等")
+        assertEquals(initial, toolbarOnly.withToolbarHidden(false), "恢复工具栏")
+
+        // 两个开关独立组合，互不覆盖；reset 回到全显示（不持久化）
+        val bothHidden = annotationsOnly.withToolbarHidden(true)
+        assertTrue(bothHidden.annotationsHidden && bothHidden.toolbarHidden)
+        assertEquals(toolbarOnly, bothHidden.withAnnotationsHidden(false), "恢复批注层不改变工具栏隐藏")
+        assertEquals(annotationsOnly, bothHidden.withToolbarHidden(false), "恢复工具栏不改变批注层隐藏")
+        assertEquals(FloatingOverlayVisibility(), bothHidden.reset())
+    }
+
+    @Test
+    fun entryUiStatusDependsOnAnnotationsHiddenAndShowsBothTogglesWhenAttached() {
+        val activeWithToolbarHidden = floatingOverlayEntryUi(
+            permissionGranted = true,
+            isSharing = true,
+            overlayAttached = true,
+            annotationsHidden = false,
+            toolbarHidden = true,
+            enabled = true,
+        )
+        // 仅隐藏工具栏：批注层仍在屏幕上显示 → 仍为“显示中”，两个开关都可见
+        assertEquals(FloatingOverlayEntryStatus.ACTIVE, activeWithToolbarHidden.status)
+        assertEquals("显示中", activeWithToolbarHidden.statusLabel)
+        assertTrue(activeWithToolbarHidden.hideToggleVisible)
+        assertTrue(activeWithToolbarHidden.hint.contains("悬浮工具栏当前已隐藏"))
+
+        val annotationsHiddenToolbarVisible = floatingOverlayEntryUi(
+            permissionGranted = true,
+            isSharing = true,
+            overlayAttached = true,
+            annotationsHidden = true,
+            toolbarHidden = false,
+            enabled = true,
+        )
+        // 隐藏批注层：已隐藏，工具栏开关可见且独立
+        assertEquals(FloatingOverlayEntryStatus.HIDDEN, annotationsHiddenToolbarVisible.status)
+        assertEquals("已隐藏", annotationsHiddenToolbarVisible.statusLabel)
+        assertTrue(annotationsHiddenToolbarVisible.hideToggleVisible)
+        assertTrue(annotationsHiddenToolbarVisible.hint.contains("浏览器端同步隐藏且当前为只读观看"))
+        assertFalse(annotationsHiddenToolbarVisible.hint.contains("悬浮工具栏也已隐藏"))
+
+        val bothHidden = floatingOverlayEntryUi(
+            permissionGranted = true,
+            isSharing = true,
+            overlayAttached = true,
+            annotationsHidden = true,
+            toolbarHidden = true,
+            enabled = true,
+        )
+        assertEquals(FloatingOverlayEntryStatus.HIDDEN, bothHidden.status)
+        assertTrue(bothHidden.hideToggleVisible, "两个开关同时隐藏时仍可从首页恢复")
+        assertTrue(bothHidden.hint.contains("悬浮工具栏也已隐藏"))
     }
 
     @Test

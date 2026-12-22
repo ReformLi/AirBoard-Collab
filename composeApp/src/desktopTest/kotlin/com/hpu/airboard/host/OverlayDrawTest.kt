@@ -230,4 +230,147 @@ class OverlayDrawTest {
         assertEquals(0 to 0, clampOverlayPanelPosition(-50, -50, 1000, 1800, 136, 696))
         assertEquals(864 to 0, clampOverlayPanelPosition(2000, 0, 1000, 500, 136, 696))
     }
+
+    // ------------------------------------------------------------------------
+    // 组 18：隐藏批注层状态机 / 工具栏置灰 / 横屏压缩 + 滚动兜底
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun hiddenAnnotationsKeepPanelToggleableButNeverEnterDrawing() {
+        // 编辑态点击“隐藏批注层”：面板保持展开但退出编辑，工具/线宽保留
+        val editing = FloatingOverlayDrawState()
+            .expand()
+            .selectTool(Tool.RECT)
+            .selectLineWidth(8)
+            .withUndoAvailable(true)
+        assertTrue(editing.isDrawing)
+        val hidden = editing.withAnnotationsHidden(true)
+        assertTrue(hidden.annotationsHidden)
+        assertTrue(hidden.panelExpanded, "隐藏批注层不强制折叠面板")
+        assertFalse(hidden.isDrawing, "隐藏批注层时必须退出编辑（不拦截触摸）")
+        assertEquals(FloatingOverlayMode.VIEWING, hidden.mode)
+        assertEquals(Tool.RECT, hidden.tool)
+        assertEquals(8, hidden.lineWidth)
+        assertTrue(hidden.canUndo)
+        assertEquals(hidden, hidden.withAnnotationsHidden(true), "重复隐藏幂等")
+
+        // 主按钮在隐藏态：只切换折叠/展开，展开仍保持非编辑
+        val collapsed = hidden.togglePanel()
+        assertFalse(collapsed.panelExpanded)
+        assertFalse(collapsed.isDrawing)
+        val expandedAgain = collapsed.togglePanel()
+        assertTrue(expandedAgain.panelExpanded)
+        assertFalse(expandedAgain.isDrawing, "隐藏态展开仅展示置灰面板，不进入编辑")
+        assertEquals(FloatingOverlayMode.VIEWING, expandedAgain.mode)
+
+        // 恢复批注层：若仍展开则回到编辑；折叠态保持观看
+        val restored = expandedAgain.withAnnotationsHidden(false)
+        assertFalse(restored.annotationsHidden)
+        assertTrue(restored.isDrawing, "恢复时仍展开则回到编辑")
+        assertFalse(collapsed.withAnnotationsHidden(false).isDrawing, "折叠态恢复仍为观看（不自动进入编辑）")
+        assertEquals(editing, restored, "恢复后工具/线宽/撤销可用性均保留")
+    }
+
+    @Test
+    fun hiddenToolbarPreservesPanelStateButExitsDrawingUntilRestored() {
+        // 编辑态隐藏工具栏：面板展开状态保留（恢复后可回到原折叠状态），但退出编辑避免无工具栏时继续拦截触摸
+        val editing = FloatingOverlayDrawState().expand().selectTool(Tool.ARROW)
+        val hidden = editing.withToolbarHidden(true)
+        assertTrue(hidden.toolbarHidden)
+        assertTrue(hidden.panelExpanded, "隐藏工具栏保留面板展开状态")
+        assertFalse(hidden.isDrawing, "工具栏隐藏时退出编辑（触摸穿透）")
+        assertEquals(FloatingOverlayMode.VIEWING, hidden.mode)
+        assertFalse(hidden.annotationsHidden, "隐藏工具栏不影响批注层开关")
+        assertEquals(hidden, hidden.withToolbarHidden(true), "重复隐藏幂等")
+
+        // 恢复工具栏：回到之前的展开/编辑状态，工具与线宽保留
+        val restored = hidden.withToolbarHidden(false)
+        assertTrue(restored.isDrawing, "恢复工具栏时若原先展开则回到编辑")
+        assertEquals(Tool.ARROW, restored.tool)
+        assertEquals(editing, restored)
+
+        // 折叠态隐藏/恢复仍为观看；两个隐藏开关同时生效时只有都恢复才可编辑
+        val collapsed = FloatingOverlayDrawState()
+        assertFalse(collapsed.withToolbarHidden(true).isDrawing)
+        val both = editing.withAnnotationsHidden(true).withToolbarHidden(true)
+        assertFalse(both.withAnnotationsHidden(false).isDrawing, "仅恢复批注层而工具栏仍隐藏，仍不可编辑")
+        assertFalse(both.withToolbarHidden(false).isDrawing, "仅恢复工具栏而批注层仍隐藏，仍不可编辑")
+        assertTrue(both.withAnnotationsHidden(false).withToolbarHidden(false).isDrawing, "两个开关都恢复后才回到编辑")
+    }
+
+    @Test
+    fun toolbarAvailabilityDisablesAllExceptMainAndAnnotationsToggleWhenHidden() {
+        val visible = FloatingOverlayDrawState().expand()
+        val noUndo = overlayToolbarAvailability(visible)
+        assertTrue(noUndo.mainEnabled)
+        assertTrue(noUndo.annotationsToggleEnabled)
+        assertTrue(noUndo.toolsEnabled)
+        assertTrue(noUndo.settingsEnabled)
+        assertTrue(noUndo.clearEnabled, "批注层可见时清空可用")
+        assertFalse(noUndo.undoEnabled, "批注层可见时撤销跟随 canUndo（无笔画禁用）")
+
+        val withUndo = overlayToolbarAvailability(visible.withUndoAvailable(true))
+        assertTrue(withUndo.undoEnabled, "有可撤销笔画时撤销可用")
+
+        val hidden = overlayToolbarAvailability(visible.withUndoAvailable(true).withAnnotationsHidden(true))
+        assertTrue(hidden.mainEnabled, "隐藏批注层时主按钮仍可折叠/展开")
+        assertTrue(hidden.annotationsToggleEnabled, "隐藏批注层按钮本身可用（用于恢复）")
+        assertFalse(hidden.toolsEnabled, "隐藏批注层时工具全部置灰")
+        assertFalse(hidden.undoEnabled, "隐藏批注层时撤销置灰（即使有可撤销笔画）")
+        assertFalse(hidden.settingsEnabled, "隐藏批注层时设置置灰")
+        assertFalse(hidden.clearEnabled, "隐藏批注层时清空置灰（PC 工具栏末尾独立清空按钮复用）")
+    }
+
+    @Test
+    fun toolbarMetricsCompactOnlyWhenAvailableHeightBelowThreshold() {
+        // 竖屏（可用高度充足）：保持现有尺寸 44×38 / 内边距 5 / 间距 3
+        val portrait = overlayToolbarMetrics(availableHeightDp = 800)
+        assertFalse(portrait.compact)
+        assertEquals(44, portrait.buttonWidthDp)
+        assertEquals(38, portrait.buttonHeightDp)
+        assertEquals(5, portrait.paddingDp)
+        assertEquals(3, portrait.gapDp)
+        assertEquals(portrait, overlayToolbarMetrics(480), "阈值 480dp 不压缩")
+
+        // 横屏 / 矮可用高度（< 480dp）：高度 36、间距 2、内边距 6（与浏览器 max-height:480px 一致）
+        val landscape = overlayToolbarMetrics(availableHeightDp = 390)
+        assertTrue(landscape.compact)
+        assertEquals(44, landscape.buttonWidthDp, "宽度保持 44dp 触摸目标")
+        assertEquals(36, landscape.buttonHeightDp)
+        assertEquals(6, landscape.paddingDp)
+        assertEquals(2, landscape.gapDp)
+        assertEquals(landscape, overlayToolbarMetrics(479))
+        // 更矮（如小窗 / 分屏）同样压缩
+        assertTrue(overlayToolbarMetrics(360).compact)
+        assertEquals(480, OVERLAY_TOOLBAR_COMPACT_HEIGHT_THRESHOLD_DP)
+    }
+
+    @Test
+    fun toolbarViewportClampsToAvailableHeightAndMaxScrollFallback() {
+        // 展开 8 键（主按钮 + 4 工具 + 撤销 + 隐藏批注层 + 设置）高度计算：
+        // 竖屏 8×38 + 7×3 + 2×5 = 335dp；横屏 8×36 + 7×2 + 2×6 = 314dp
+        val portraitH = 8 * 38 + 7 * 3 + 2 * 5
+        val landscapeH = 8 * 36 + 7 * 2 + 2 * 6
+        assertEquals(335, portraitH)
+        assertEquals(314, landscapeH)
+
+        // 可用高度充足：窗口高 = 自然高度，不需要滚动
+        assertEquals(landscapeH, overlayToolbarViewportHeight(landscapeH, availableHeightPx = 700))
+        assertEquals(0, overlayToolbarMaxScroll(landscapeH, overlayToolbarViewportHeight(landscapeH, 700)))
+
+        // 压缩后仍超出可用高度：窗口高夹取为可用高度，内容内部可滚动
+        val viewport = overlayToolbarViewportHeight(landscapeH, availableHeightPx = 280)
+        assertEquals(280, viewport)
+        assertEquals(landscapeH - 280, overlayToolbarMaxScroll(landscapeH, viewport))
+
+        // 折叠态（单主按钮）在极矮视口不滚动
+        val collapsedH = 36 + 2 * 6
+        assertEquals(collapsedH, overlayToolbarViewportHeight(collapsedH, 280))
+        assertEquals(0, overlayToolbarMaxScroll(collapsedH, collapsedH))
+
+        // 非法参数安全夹取
+        assertEquals(0, overlayToolbarViewportHeight(0, 280))
+        assertEquals(0, overlayToolbarViewportHeight(-10, 280))
+        assertEquals(0, overlayToolbarMaxScroll(100, 280))
+    }
 }

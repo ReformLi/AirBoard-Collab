@@ -24,38 +24,52 @@ internal enum class FloatingOverlayMode {
 }
 
 /**
- * 悬浮层绘制状态（工具 / 线宽 / 是否可撤销 / 面板是否展开）。
+ * 悬浮层绘制状态（工具 / 线宽 / 是否可撤销 / 面板是否展开 / 批注层是否隐藏）。
  *
- * 形态重构（组 2-C）：悬浮框默认折叠（只显示主按钮铅笔图标）；点击主按钮切换为展开（眼睛图标）并同步进入编辑模式——
+ * 形态重构（组 2-C）：悬浮框默认折叠（只显示主按钮铅笔图标）；点击主按钮切换为展开（三横线图标）并同步进入编辑模式——
  * 展开 ⇔ [FloatingOverlayMode.DRAWING]（拦截触摸可绘制），折叠 ⇔ [FloatingOverlayMode.VIEWING]（触摸穿透）。
- * [mode] 由 [panelExpanded] 单向派生，避免两套状态漂移。
+ * 组 18：批注层隐藏时（[annotationsHidden] = true）悬浮层 GONE 且不可编辑，但主按钮仍可折叠 / 展开面板
+ * （展开仅展示置灰工具栏，保持非编辑）；[mode] / [isDrawing] 由 [panelExpanded] 与 [annotationsHidden] 派生，
+ * 避免两套状态漂移。
  */
 internal data class FloatingOverlayDrawState(
     val tool: Tool = Tool.PEN,
     val lineWidth: Int = DEFAULT_LINE_WIDTH,
     /** 是否存在自己（对应 clientId）的已完成笔画；无时撤销按钮禁用（规范 2.6 / 3.4 / Q7）。 */
     val canUndo: Boolean = false,
-    /** 悬浮框是否展开（默认折叠，只显示主按钮）；与编辑模式同步。 */
+    /** 悬浮框是否展开（默认折叠，只显示主按钮）；批注层可见时与编辑模式同步，隐藏时可独立展开/折叠。 */
     val panelExpanded: Boolean = false,
+    /** 批注层是否被发起端隐藏（与工具栏“隐藏批注层”按钮 / 首页开关共用服务端状态）；隐藏时只展示不编辑。 */
+    val annotationsHidden: Boolean = false,
+    /** 悬浮工具栏是否被隐藏（首页开关 / 通知栏，纯本地）；隐藏时保留面板展开状态但退出编辑（不拦截触摸）。 */
+    val toolbarHidden: Boolean = false,
 ) {
-    /** 观看 / 绘制模式由面板展开状态派生（展开 ⇔ 绘制）。 */
+    /** 观看 / 绘制模式：仅“面板展开且批注层可见且工具栏显示”为绘制，其余一律观看（触摸穿透）。 */
     val mode: FloatingOverlayMode
-        get() = if (panelExpanded) FloatingOverlayMode.DRAWING else FloatingOverlayMode.VIEWING
+        get() = if (isDrawing) FloatingOverlayMode.DRAWING else FloatingOverlayMode.VIEWING
 
-    /** 当前是否处于绘制模式（= 面板已展开）。 */
-    val isDrawing: Boolean get() = panelExpanded
+    /** 当前是否处于编辑 / 绘制模式（= 面板已展开且批注层未隐藏且工具栏未隐藏）。 */
+    val isDrawing: Boolean get() = panelExpanded && !annotationsHidden && !toolbarHidden
 
     /** 当前悬浮框是否处于折叠态（主按钮 + 铅笔图标）。 */
     val isCollapsed: Boolean get() = !panelExpanded
 
-    /** 主按钮切换：折叠 ↔ 展开，同时同步 非编辑 ↔ 编辑（幂等）。 */
+    /** 主按钮切换：折叠 ↔ 展开；批注层可见时同步 非编辑 ↔ 编辑，隐藏时只切换展开/折叠、保持非编辑（幂等）。 */
     fun togglePanel(): FloatingOverlayDrawState = if (panelExpanded) collapse() else expand()
 
-    /** 展开面板并进入编辑模式（幂等）。 */
+    /** 展开面板（批注层可见时进入编辑；隐藏时仅展开置灰面板、保持非编辑；幂等）。 */
     fun expand(): FloatingOverlayDrawState = if (panelExpanded) this else copy(panelExpanded = true)
 
-    /** 折叠面板并退出编辑模式（幂等）。 */
+    /** 折叠面板并退出编辑模式（幂等；保留隐藏状态与工具 / 线宽）。 */
     fun collapse(): FloatingOverlayDrawState = if (!panelExpanded) this else copy(panelExpanded = false)
+
+    /** 切换批注层隐藏状态（保留面板展开、工具、线宽；隐藏时自动退出编辑，恢复时若仍展开则回到编辑；幂等）。 */
+    fun withAnnotationsHidden(hidden: Boolean): FloatingOverlayDrawState =
+        if (hidden == annotationsHidden) this else copy(annotationsHidden = hidden)
+
+    /** 切换工具栏隐藏状态（保留面板展开、工具、线宽；隐藏时自动退出编辑，恢复时若仍展开则回到编辑；幂等）。 */
+    fun withToolbarHidden(hidden: Boolean): FloatingOverlayDrawState =
+        if (hidden == toolbarHidden) this else copy(toolbarHidden = hidden)
 
     /** 切换观看 / 绘制模式（兼容旧调用名；等价于 [togglePanel]，同步面板展开）。 */
     fun toggleMode(): FloatingOverlayDrawState = togglePanel()
@@ -175,3 +189,83 @@ internal fun shouldAppendOverlayPoint(
     if (lastSent == null) return true
     return hypot(next.x - lastSent.x, next.y - lastSent.y) >= minDistance
 }
+
+/**
+ * 工具栏各控件可用性（组 18）：批注层隐藏时仅主按钮 + 隐藏批注层按钮可用，
+ * 工具 / 撤销 / 设置 / 清空全部置灰不可点；可见时撤销可用性跟随 [FloatingOverlayDrawState.canUndo]。
+ *
+ * Android 的“清空”位于设置弹框内（[settingsEnabled] 一并置灰）；PC 工具栏末尾有独立“清空”按钮，使用 [clearEnabled]。
+ */
+internal data class OverlayToolbarAvailability(
+    val mainEnabled: Boolean = true,
+    val annotationsToggleEnabled: Boolean = true,
+    val toolsEnabled: Boolean = true,
+    val undoEnabled: Boolean = true,
+    val settingsEnabled: Boolean = true,
+    val clearEnabled: Boolean = true,
+)
+
+/** 计算工具栏控件可用性（纯函数，供 [OverlayToolbarView] / PC DesktopOverlayToolbarView 置灰渲染与 desktopTest 断言）。 */
+internal fun overlayToolbarAvailability(state: FloatingOverlayDrawState): OverlayToolbarAvailability =
+    if (state.annotationsHidden) {
+        OverlayToolbarAvailability(
+            mainEnabled = true,
+            annotationsToggleEnabled = true,
+            toolsEnabled = false,
+            undoEnabled = false,
+            settingsEnabled = false,
+            clearEnabled = false,
+        )
+    } else {
+        OverlayToolbarAvailability(undoEnabled = state.canUndo)
+    }
+
+/** 横屏 / 矮可用高度触发工具栏紧凑尺寸的阈值（dp，与浏览器端 `max-height: 480px` 对应）。 */
+internal const val OVERLAY_TOOLBAR_COMPACT_HEIGHT_THRESHOLD_DP: Int = 480
+
+/**
+ * 悬浮工具栏尺寸规格（组 18 横屏适配）：
+ * - 竖屏（可用高度 ≥ 480dp）：保持组 6 紧凑尺寸——按钮 44×38dp、内边距 5dp、间距 3dp；
+ * - 横屏 / 可用高度不足（< 480dp）：按钮高度 38→36dp（宽度保持 44dp 触摸目标）、内边距 6dp、间距 2dp
+ *   （与浏览器端 `@media (max-height: 480px)` 的 padding 6 / gap 2 / height 36 一致）。
+ */
+internal data class OverlayToolbarMetrics(
+    val buttonWidthDp: Int,
+    val buttonHeightDp: Int,
+    val paddingDp: Int,
+    val gapDp: Int,
+    val compact: Boolean,
+)
+
+/** 按屏幕可用高度（dp）选择工具栏尺寸规格（纯函数，判断依据是可用高度而非 orientation 本身）。 */
+internal fun overlayToolbarMetrics(availableHeightDp: Int): OverlayToolbarMetrics =
+    if (availableHeightDp < OVERLAY_TOOLBAR_COMPACT_HEIGHT_THRESHOLD_DP) {
+        OverlayToolbarMetrics(
+            buttonWidthDp = 44,
+            buttonHeightDp = 36,
+            paddingDp = 6,
+            gapDp = 2,
+            compact = true,
+        )
+    } else {
+        OverlayToolbarMetrics(
+            buttonWidthDp = 44,
+            buttonHeightDp = 38,
+            paddingDp = 5,
+            gapDp = 3,
+            compact = false,
+        )
+    }
+
+/**
+ * 滚动兜底：工具栏窗口可视高度 = min(自然内容高度, 可用高度)（像素，非法值安全夹取）。
+ * 自然高度超出可用高度时窗口固定为可用高度，面板内容内部垂直滚动。
+ */
+internal fun overlayToolbarViewportHeight(naturalHeightPx: Int, availableHeightPx: Int): Int {
+    if (naturalHeightPx <= 0) return 0
+    return naturalHeightPx.coerceAtMost(availableHeightPx.coerceAtLeast(1))
+}
+
+/** 滚动兜底：面板内容可滚动最大偏移（像素），内容未超出可视高度时为 0（不滚动）。 */
+internal fun overlayToolbarMaxScroll(contentHeightPx: Int, viewportHeightPx: Int): Int =
+    (contentHeightPx - viewportHeightPx).coerceAtLeast(0)

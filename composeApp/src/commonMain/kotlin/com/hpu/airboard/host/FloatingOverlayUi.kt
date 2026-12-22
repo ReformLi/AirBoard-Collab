@@ -106,6 +106,37 @@ enum class FloatingOverlayEntryStatus {
     HIDDEN,
 }
 
+/**
+ * 批注层与悬浮工具栏两个独立显隐开关的纯状态（组 18 拆开；均不持久化，关闭悬浮层 / 停止共享 / 权限收回后复位）。
+ *
+ * - [annotationsHidden]：首页“隐藏悬浮批注层”Switch 与工具栏“隐藏批注层”按钮共用（对应服务端 `annotationsHidden`，
+ *   隐藏时本地悬浮层 GONE、浏览器同步隐藏且只读）；
+ * - [toolbarHidden]：首页“隐藏悬浮工具栏”Switch 与通知栏 Action 控制（纯本地状态，不广播浏览器；标注层保留）。
+ * 两者相互独立：隐藏任一方不影响另一方；`floatingOverlayEntryUi` 的状态只由 [annotationsHidden] 决定
+ * （工具栏隐藏时批注层仍在屏幕上显示，仍属“显示中”）。
+ */
+internal data class FloatingOverlayVisibility(
+    val annotationsHidden: Boolean = false,
+    val toolbarHidden: Boolean = false,
+) {
+    /** 批注层是否可见（用于悬浮层画布视图显隐）。 */
+    val annotationsVisible: Boolean get() = !annotationsHidden
+
+    /** 工具栏是否显示（用于工具栏窗口显隐）。 */
+    val toolbarVisible: Boolean get() = !toolbarHidden
+
+    /** 仅切换批注层隐藏（不影响工具栏开关；值不变时返回原实例）。 */
+    fun withAnnotationsHidden(hidden: Boolean): FloatingOverlayVisibility =
+        if (hidden == annotationsHidden) this else copy(annotationsHidden = hidden)
+
+    /** 仅切换工具栏隐藏（不影响批注层开关；值不变时返回原实例）。 */
+    fun withToolbarHidden(hidden: Boolean): FloatingOverlayVisibility =
+        if (hidden == toolbarHidden) this else copy(toolbarHidden = hidden)
+
+    /** 复位为默认（批注层显示 + 工具栏显示）。 */
+    fun reset(): FloatingOverlayVisibility = FloatingOverlayVisibility()
+}
+
 /** 入口卡片的文案与可交互状态（不依赖 Compose 运行时，便于单测）。 */
 data class FloatingOverlayEntryUi(
     val status: FloatingOverlayEntryStatus,
@@ -117,7 +148,7 @@ data class FloatingOverlayEntryUi(
     val primaryLabel: String,
     /** 主按钮是否可用（“去系统设置开启”始终可用；其余受 [floatingOverlayEntryUi] 的 enabled 控制）。 */
     val primaryEnabled: Boolean,
-    /** 仅已开启（[FloatingOverlayEntryStatus.ACTIVE] / [FloatingOverlayEntryStatus.HIDDEN]）时显示“隐藏悬浮层”开关。 */
+    /** 仅已开启（[FloatingOverlayEntryStatus.ACTIVE] / [FloatingOverlayEntryStatus.HIDDEN]）时同时显示两个独立开关（隐藏悬浮批注层 / 隐藏悬浮工具栏）。 */
     val hideToggleVisible: Boolean = false,
 )
 
@@ -127,7 +158,9 @@ data class FloatingOverlayEntryUi(
  * @param permissionGranted 是否已授予 `SYSTEM_ALERT_WINDOW`（`Settings.canDrawOverlays`）；
  * @param isSharing 当前是否处于共享中（本地服务运行）；
  * @param overlayAttached 悬浮层窗口是否已附加到 WindowManager；
- * @param overlayHidden 用户是否开启了“隐藏悬浮层”开关（默认 false）；
+ * @param annotationsHidden 是否开启了“隐藏悬浮批注层”开关（默认 false；决定状态是否为“已隐藏”，
+ *   应与服务端 `annotationsHidden` 一致）；
+ * @param toolbarHidden 是否开启了“隐藏悬浮工具栏”开关（默认 false；纯本地状态，不影响状态文字）；
  * @param enabled 是否允许交互（启动中 / 停止中为 false，此时按钮禁用但文案不变）；
  * @param supported 当前系统版本是否支持悬浮批注层（Android 8.0+；false 时优先展示“不支持”状态）。
  */
@@ -135,7 +168,8 @@ internal fun floatingOverlayEntryUi(
     permissionGranted: Boolean,
     isSharing: Boolean,
     overlayAttached: Boolean,
-    overlayHidden: Boolean,
+    annotationsHidden: Boolean,
+    toolbarHidden: Boolean = false,
     enabled: Boolean = true,
     supported: Boolean = true,
 ): FloatingOverlayEntryUi = when {
@@ -156,10 +190,14 @@ internal fun floatingOverlayEntryUi(
         primaryEnabled = true,
     )
 
-    overlayAttached && overlayHidden -> FloatingOverlayEntryUi(
+    overlayAttached && annotationsHidden -> FloatingOverlayEntryUi(
         status = FloatingOverlayEntryStatus.HIDDEN,
         statusLabel = "已隐藏",
-        hint = "悬浮批注层已隐藏：屏幕上不显示标注，录屏画面也不含标注。",
+        hint = if (toolbarHidden) {
+            "悬浮批注层已隐藏：屏幕上不显示标注，浏览器端同步隐藏且当前为只读观看；悬浮工具栏也已隐藏，可从本卡片重新显示或关闭。"
+        } else {
+            "悬浮批注层已隐藏：屏幕上不显示标注，浏览器端同步隐藏且当前为只读观看；标注数据仍保留，重新打开“隐藏悬浮批注层”即可恢复。"
+        },
         primaryLabel = "关闭悬浮批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,
@@ -168,7 +206,11 @@ internal fun floatingOverlayEntryUi(
     overlayAttached -> FloatingOverlayEntryUi(
         status = FloatingOverlayEntryStatus.ACTIVE,
         statusLabel = "显示中",
-        hint = "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复触摸穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。",
+        hint = if (toolbarHidden) {
+            "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；悬浮工具栏当前已隐藏（可打开“隐藏悬浮工具栏”开关或从通知栏恢复）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。"
+        } else {
+            "悬浮批注层已显示：浏览器标注实时叠加在当前屏幕上；点右下角工具栏“编辑”可直接在当前屏幕上绘制（再点“观看”恢复触摸穿透）；标注也会随屏幕被采入共享画面（浏览器端本地渲染与画面中的标注重合，属当前已知设计）。"
+        },
         primaryLabel = "关闭悬浮批注层",
         primaryEnabled = enabled,
         hideToggleVisible = true,

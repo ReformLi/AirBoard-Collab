@@ -54,6 +54,8 @@ internal class DesktopOverlayView : JPanel() {
 
     private var snapshot: StrokeSnapshot = StrokeSnapshot(emptyList(), 0L)
     private var drawingMode: Boolean = false
+    /** 组 18：批注层是否隐藏（隐藏时不渲染标注，快照数据仍保留；恢复后重绘当前 strokes）。 */
+    private var annotationsHidden: Boolean = false
     private var tool: Tool = Tool.PEN
     private var lineWidth: Int = 4
 
@@ -91,6 +93,13 @@ internal class DesktopOverlayView : JPanel() {
         if (!enabled) finishActiveGesture()
         drawingMode = enabled
         background = Color(0, 0, 0, desktopOverlayBackgroundAlpha(enabled))
+        repaint()
+    }
+
+    /** 组 18：隐藏 / 恢复批注层渲染（隐藏时画布清空且不渲染标注，但保留 snapshot；恢复后立即重绘当前 strokes）。 */
+    fun setAnnotationsHidden(hidden: Boolean) {
+        if (annotationsHidden == hidden) return
+        annotationsHidden = hidden
         repaint()
     }
 
@@ -159,6 +168,8 @@ internal class DesktopOverlayView : JPanel() {
     }
 
     private fun paintStrokes(g2: Graphics2D, boardWidth: Int, boardHeight: Int) {
+        // 组 18：批注层隐藏时不渲染任何标注（paintComponent 已先铺透明底，旧像素被清空）；stroke 数据保留在 snapshot 中
+        if (annotationsHidden) return
         if (boardWidth <= 0 || boardHeight <= 0 || snapshot.strokes.isEmpty()) return
         val layer = ensureLayer(boardWidth, boardHeight)
         val lg = layer.createGraphics()

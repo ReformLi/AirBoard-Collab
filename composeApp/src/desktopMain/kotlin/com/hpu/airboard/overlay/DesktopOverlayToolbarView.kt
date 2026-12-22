@@ -6,6 +6,7 @@ import com.hpu.airboard.host.FloatingOverlayDrawState
 import com.hpu.airboard.host.desktopOverlayModeLabel
 import com.hpu.airboard.host.desktopOverlayHoverToolForAction
 import com.hpu.airboard.host.desktopOverlayToolbarExceedsDragThreshold
+import com.hpu.airboard.host.overlayToolbarAvailability
 import com.hpu.airboard.protocol.Tool
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -32,6 +33,7 @@ internal enum class DesktopToolbarAction {
     TOOL_ARROW,
     TOOL_ERASER,
     UNDO,
+    HIDE_ANNOTATIONS,
     CLEAR,
 }
 
@@ -55,13 +57,15 @@ internal interface DesktopOverlayToolbarListener {
 /**
  * PC 桌面置顶批注层的悬浮工具栏（AWT 自绘，独立 `JWindow`；组 4 重写为竖排形态，组 7 紧凑化 + 仅主按钮拖动）。
  *
- * 与 Android 悬浮工具栏（组 6 / 2.6）结构一致，颜色 / 线宽改由工具按钮 hover 二级子框提供（无设置弹框）：
- * - 竖排自上而下：主按钮（折叠/展开 + 编辑/观看整合）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 清空；
- * - 默认折叠只显示主按钮（54×48），展开显示全部 7 个按钮（54×294）；按钮 44×38、间距 3、内边距 5
- *   （组 7 紧凑化，原 68×60 / 348、按钮 52×44、间距 4、内边距 8）；
+ * 与 Android 悬浮工具栏（组 6 / 2.6 / 组 18）结构一致，颜色 / 线宽改由工具按钮 hover 二级子框提供（无设置弹框）：
+ * - 竖排自上而下：主按钮（折叠/展开 + 编辑/观看整合）→ 画笔 → 矩形 → 箭头 → 橡皮 → 撤销 → 隐藏批注层 → 清空；
+ * - 默认折叠只显示主按钮（54×48），展开显示全部 8 个按钮（54×335）；按钮 44×38、间距 3、内边距 5
+ *   （组 7 紧凑化，原 68×60 / 348、按钮 52×44、间距 4、内边距 8；组 18 新增“隐藏批注层”按钮 +41）；
  * - 面板底色 #0E1014 90% + 1px #2A2F3A 描边 + 圆角 12，整体 alpha 固定 90%；
  * - 主按钮：折叠态铅笔图标于 #1F232C 底 + accent 图标；展开态三横线图标（MAIN，与 Android `ic_overlay_main` 同源）于普通按钮底 #1F232C + text 图标（与普通可点击按钮同色，不用实心 accent）；
  * - 工具单选（编辑模式下必有且只有一个高亮，默认画笔）；选中 accentSoft 底 + accent 图标；
+ * - 隐藏批注层按钮（组 18）：可见态眼睛斜线图标（EYE_OFF / text），隐藏态切眼睛图标（EYE / accentSoft 底 + accent，与 Android 一致）；
+ * - 隐藏批注层时除主按钮 + 隐藏批注层按钮外全部置灰（opacity 0.38 且不响应点击，复用 commonMain `overlayToolbarAvailability`）；
  * - 撤销无可撤销笔画时禁用（opacity 0.38 且不响应点击）；清空位于末尾（Secondary 底 + danger 图标）；
  * - 图标由 [DesktopOverlayIcons] 以 Graphics2D 自绘（24×24、1.8 描边、圆头圆角，与 Android 矢量图同源）。
  *
@@ -79,18 +83,18 @@ internal class DesktopOverlayToolbarView(
 ) : JPanel() {
 
     companion object {
-        /** 组 7 紧凑尺寸（与 Android 2.6 一致）：面板宽 54 = 5 + 44 + 5，折叠 48、展开 294 = 7×38 + 6×3 + 5×2。 */
+        /** 组 7 紧凑尺寸（与 Android 2.6 一致）：面板宽 54 = 5 + 44 + 5，折叠 48、展开 335 = 8×38 + 7×3 + 5×2。 */
         const val BUTTON_WIDTH: Int = 44
         const val BUTTON_HEIGHT: Int = 38
         const val GAP: Int = 3
         const val PADDING: Int = 5
         const val PANEL_WIDTH: Int = PADDING * 2 + BUTTON_WIDTH
         const val COLLAPSED_HEIGHT: Int = PADDING * 2 + BUTTON_HEIGHT
-        const val PANEL_HEIGHT: Int = PADDING * 2 + BUTTON_HEIGHT * 7 + GAP * 6
+        const val PANEL_HEIGHT: Int = PADDING * 2 + BUTTON_HEIGHT * 8 + GAP * 7
         const val PANEL_RADIUS: Int = 12
         const val BUTTON_RADIUS: Int = 8
 
-        /** 展开态按钮顺序（索引即按钮序号）；折叠态只显示索引 0（主按钮）。 */
+        /** 展开态按钮顺序（索引即按钮序号）；折叠态只显示索引 0（主按钮）；清空固定在末尾。 */
         val ACTIONS: List<DesktopToolbarAction> = listOf(
             DesktopToolbarAction.TOGGLE_PANEL,
             DesktopToolbarAction.TOOL_PEN,
@@ -98,6 +102,7 @@ internal class DesktopOverlayToolbarView(
             DesktopToolbarAction.TOOL_ARROW,
             DesktopToolbarAction.TOOL_ERASER,
             DesktopToolbarAction.UNDO,
+            DesktopToolbarAction.HIDE_ANNOTATIONS,
             DesktopToolbarAction.CLEAR,
         )
 
@@ -338,21 +343,22 @@ internal class DesktopOverlayToolbarView(
         }
     }
 
-    /** 统一更新悬停索引，并把 4 个工具按钮的 hover 变化通知宿主（用于二级子框）。 */
+    /** 统一更新悬停索引，并把 4 个工具按钮的 hover 变化通知宿主（用于二级子框；置灰按钮不触发子框）。 */
     private fun setHoveredIndex(index: Int?) {
         hoveredIndex = index
-        val tool = index?.let { desktopOverlayHoverToolForAction(ACTIONS[it]) }
+        val tool = index?.takeIf { isActionEnabled(it) }?.let { desktopOverlayHoverToolForAction(ACTIONS[it]) }
         if (tool != reportedHoverTool) {
             reportedHoverTool = tool
             listener?.onHoverToolChanged(tool)
         }
     }
 
-    /** 悬停稳定 450ms 后显示 tooltip（悬停对象变化时重新计时；指针按下 / 拖动 / 离开时立即隐藏）。 */
+    /** 悬停稳定 450ms 后显示 tooltip（悬停对象变化时重新计时；指针按下 / 拖动 / 离开 / 按钮置灰时立即隐藏）。 */
     private fun scheduleTooltip() {
         tooltipTimer.stop()
         hideTooltip()
         val index = hoveredIndex ?: return
+        if (!isActionEnabled(index)) return
         tooltipHoveredIndex = index
         tooltipTimer.start()
     }
@@ -360,6 +366,7 @@ internal class DesktopOverlayToolbarView(
     private fun showTooltipNow() {
         val index = hoveredIndex ?: return
         if (index != tooltipHoveredIndex || pointerDown || dragging) return
+        if (!isActionEnabled(index)) return
         if (isSubPanelVisible && desktopOverlayHoverToolForAction(ACTIONS[index]) != null) return
         val label = labelOf(index) ?: return
         val bubble = tooltipBubble
@@ -396,19 +403,41 @@ internal class DesktopOverlayToolbarView(
     internal fun cancelTooltip() = hideTooltip()
 
     private fun labelOf(index: Int): String? = when (ACTIONS.getOrNull(index)) {
-        DesktopToolbarAction.TOGGLE_PANEL -> desktopOverlayModeLabel(drawState.mode)
+        DesktopToolbarAction.TOGGLE_PANEL ->
+            if (drawState.annotationsHidden) {
+                // 隐藏批注层时主按钮只切换折叠 / 展开（不进入编辑）
+                if (drawState.panelExpanded) "折叠工具栏" else "展开工具栏"
+            } else {
+                desktopOverlayModeLabel(drawState.mode)
+            }
         DesktopToolbarAction.TOOL_PEN -> "画笔"
         DesktopToolbarAction.TOOL_RECT -> "矩形"
         DesktopToolbarAction.TOOL_ARROW -> "箭头"
         DesktopToolbarAction.TOOL_ERASER -> "橡皮"
         DesktopToolbarAction.UNDO -> "撤销"
+        DesktopToolbarAction.HIDE_ANNOTATIONS -> if (drawState.annotationsHidden) "显示批注层" else "隐藏批注层"
         DesktopToolbarAction.CLEAR -> "清空"
         null -> null
     }
 
-    /** 撤销键在“自己无已完成笔画”时禁用（规范 2.6 / 2.7 / Q7）；其余键始终可用。 */
-    private fun isActionEnabled(index: Int): Boolean =
-        ACTIONS.getOrNull(index) != DesktopToolbarAction.UNDO || drawState.canUndo
+    /**
+     * 按钮可用性（组 18，复用 commonMain [overlayToolbarAvailability]）：
+     * 隐藏批注层时仅主按钮 + 隐藏批注层按钮可用，工具 / 撤销 / 清空全部置灰不可点；可见时撤销跟随 canUndo。
+     */
+    private fun isActionEnabled(index: Int): Boolean {
+        val action = ACTIONS.getOrNull(index) ?: return false
+        val availability = overlayToolbarAvailability(drawState)
+        return when (action) {
+            DesktopToolbarAction.TOGGLE_PANEL -> availability.mainEnabled
+            DesktopToolbarAction.TOOL_PEN,
+            DesktopToolbarAction.TOOL_RECT,
+            DesktopToolbarAction.TOOL_ARROW,
+            DesktopToolbarAction.TOOL_ERASER -> availability.toolsEnabled
+            DesktopToolbarAction.UNDO -> availability.undoEnabled
+            DesktopToolbarAction.HIDE_ANNOTATIONS -> availability.annotationsToggleEnabled
+            DesktopToolbarAction.CLEAR -> availability.clearEnabled
+        }
+    }
 
     // ------------------------------------------------------------------------
     // 绘制
@@ -508,6 +537,9 @@ internal class DesktopOverlayToolbarView(
         DesktopToolbarAction.TOOL_ARROW -> DesktopOverlayIcon.ARROW
         DesktopToolbarAction.TOOL_ERASER -> DesktopOverlayIcon.ERASER
         DesktopToolbarAction.UNDO -> DesktopOverlayIcon.UNDO
+        // 可见态眼睛斜线（点击隐藏）；隐藏态切眼睛（点击显示），与 Android ic_overlay_eye(_off) 一致
+        DesktopToolbarAction.HIDE_ANNOTATIONS ->
+            if (drawState.annotationsHidden) DesktopOverlayIcon.EYE else DesktopOverlayIcon.EYE_OFF
         DesktopToolbarAction.CLEAR -> DesktopOverlayIcon.CLEAR
     }
 
@@ -516,10 +548,11 @@ internal class DesktopOverlayToolbarView(
         DesktopToolbarAction.TOOL_RECT -> drawState.tool == com.hpu.airboard.protocol.Tool.RECT
         DesktopToolbarAction.TOOL_ARROW -> drawState.tool == com.hpu.airboard.protocol.Tool.ARROW
         DesktopToolbarAction.TOOL_ERASER -> drawState.tool == com.hpu.airboard.protocol.Tool.ERASER
+        DesktopToolbarAction.HIDE_ANNOTATIONS -> drawState.annotationsHidden
         else -> false
     }
 
-    /** 当前可见按钮索引：折叠态只有主按钮（0），展开态全部 7 个。 */
+    /** 当前可见按钮索引：折叠态只有主按钮（0），展开态全部 8 个。 */
     private fun visibleIndices(): IntRange =
         if (drawState.panelExpanded) ACTIONS.indices else IntRange(0, 0)
 

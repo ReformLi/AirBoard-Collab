@@ -47,8 +47,9 @@ import kotlinx.coroutines.launch
  * 应用退到后台时服务存活、悬浮层保留；`onConfigurationChanged` 通知悬浮层随屏幕旋转/分辨率变化重新布局；
  * `onDestroy`（用户停止共享或系统结束投影）统一移除悬浮层，避免标注残留。
  *
- * 通知栏悬浮批注层快捷操作：通知常驻两个纯文字 Action——动态 Action 1（授权 / 开启 / 隐藏 / 显示）
- * 与固定 Action 2「停止共享」；ContentText 同步展示悬浮层当前状态（映射见 [overlayNotificationStateFor]）。
+ * 通知栏悬浮工具栏快捷操作（组 18 起只管工具栏，不体现批注层状态）：通知常驻两个纯文字 Action——
+ * 动态 Action 1（授权 / 开启 / 隐藏工具栏 / 显示工具栏）与固定 Action 2「停止共享」；
+ * ContentText 同步展示悬浮工具栏当前状态（映射见 [overlayNotificationStateFor]）。
  * 服务监听 [AndroidFloatingOverlay.state]，状态变化后经 100ms 合并节流在主线程刷新通知；
  * 未授权时低频检查系统悬浮窗权限，用户从设置页授权返回桌面后无需回到 App 即可自动刷新。
  */
@@ -198,8 +199,8 @@ class ScreenCaptureService : Service() {
     // ------------------------------------------------------------------------
 
     /**
-     * 处理通知 Action 1（动态）：先同步最新悬浮窗权限，再按当前状态分派到
-     * 去设置授权 / 开启悬浮层 / 隐藏 / 显示。所有分支都只触发既有悬浮层入口，不改核心逻辑。
+     * 处理通知 Action 1（动态，围绕悬浮工具栏）：先同步最新悬浮窗权限，再按当前状态分派到
+     * 去设置授权 / 开启悬浮层 / 隐藏工具栏 / 显示工具栏（纯本地，批注层保留、不广播浏览器）。
      */
     private fun handleOverlayAction() {
         // 用户可能刚从系统设置授权返回：先刷新权限与窗口状态，避免按旧状态执行
@@ -207,8 +208,8 @@ class ScreenCaptureService : Service() {
         val overlayState = AndroidFloatingOverlay.state.value
         val notificationState = overlayNotificationStateFor(
             hasPermission = overlayState.permissionGranted,
-            overlayEnabled = overlayState.attached,
-            overlayVisible = overlayState.attached && !overlayState.hidden,
+            toolbarEnabled = overlayState.attached,
+            toolbarVisible = overlayState.attached && !overlayState.toolbarHidden,
         )
         when (notificationState.action) {
             OverlayNotificationAction.GRANT_PERMISSION -> {
@@ -224,9 +225,9 @@ class ScreenCaptureService : Service() {
                 AndroidFloatingOverlay.show(applicationContext, AirBoardRuntime.controller)
             }
 
-            OverlayNotificationAction.HIDE -> AndroidFloatingOverlay.setHidden(true)
+            OverlayNotificationAction.HIDE_TOOLBAR -> AndroidFloatingOverlay.setToolbarHidden(true)
 
-            OverlayNotificationAction.SHOW -> AndroidFloatingOverlay.setHidden(false)
+            OverlayNotificationAction.SHOW_TOOLBAR -> AndroidFloatingOverlay.setToolbarHidden(false)
         }
         // 状态可能未变化（例如 show 失败或与当前一致）：仍确保通知刷新一次
         scheduleNotificationRefresh()
@@ -304,8 +305,8 @@ class ScreenCaptureService : Service() {
         val overlayState = AndroidFloatingOverlay.state.value
         val overlayNotification = overlayNotificationStateFor(
             hasPermission = overlayState.permissionGranted,
-            overlayEnabled = overlayState.attached,
-            overlayVisible = overlayState.attached && !overlayState.hidden,
+            toolbarEnabled = overlayState.attached,
+            toolbarVisible = overlayState.attached && !overlayState.toolbarHidden,
         )
         val contentIntent = PendingIntent.getActivity(
             this,

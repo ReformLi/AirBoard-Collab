@@ -136,6 +136,43 @@ class ProtocolModelsTest {
     }
 
     @Test
+    fun permissionUpdateAnnotationsVisibleIsOptionalAndDefaultTrue() {
+        // 老服务端 / 未携带字段：缺省按 true（可见）处理，行为与旧协议一致
+        val legacy = assertIs<PermissionUpdateMessage>(
+            decodeMessage<ServerMessage>(
+                """{"type":"permission_update","allowAnnotation":false,"revision":18}""",
+            ),
+        )
+        assertFalse(legacy.allowAnnotation)
+        assertTrue(legacy.annotationsVisible)
+
+        // 默认 true：序列化省略字段（encodeDefaults = false），向后兼容
+        val visibleJson = encodeMessage<ServerMessage>(
+            PermissionUpdateMessage(allowAnnotation = false, revision = 19),
+        )
+        assertFalse(visibleJson.contains("""annotationsVisible"""), visibleJson)
+        assertTrue(visibleJson.contains(""""allowAnnotation":false"""), visibleJson)
+
+        // 隐藏批注层：显式输出 annotationsVisible=false，并可往返
+        val hidden = PermissionUpdateMessage(allowAnnotation = false, annotationsVisible = false, revision = 20)
+        val hiddenJson = encodeMessage<ServerMessage>(hidden)
+        assertTrue(hiddenJson.contains(""""annotationsVisible":false"""), hiddenJson)
+        assertTrue(hiddenJson.contains(""""allowAnnotation":false"""), hiddenJson)
+        val decoded = assertIs<PermissionUpdateMessage>(decodeMessage<ServerMessage>(hiddenJson))
+        assertFalse(decoded.allowAnnotation)
+        assertFalse(decoded.annotationsVisible)
+        assertEquals(hidden, decoded)
+
+        // 旧客户端视角：未知字段被忽略（只读已知字段），不抛异常
+        val withExtra = decodeMessage<ServerMessage>(
+            """{"type":"permission_update","allowAnnotation":true,"annotationsVisible":false,"futureField":123,"revision":21}""",
+        )
+        val extra = assertIs<PermissionUpdateMessage>(withExtra)
+        assertTrue(extra.allowAnnotation)
+        assertFalse(extra.annotationsVisible)
+    }
+
+    @Test
     fun snapshotAlwaysEncodesFinishedFlag() {
         val snapshot = StateSnapshotMessage(
             protocolVersion = 1,

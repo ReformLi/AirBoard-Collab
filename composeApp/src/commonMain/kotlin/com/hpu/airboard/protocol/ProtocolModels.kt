@@ -263,12 +263,20 @@ data class ClearAckMessage(
     val revision: Long,
 ) : ServerMessage
 
-/** 发起端切换浏览器标注权限。 */
+/**
+ * 发起端切换浏览器标注权限 / 隐藏或恢复批注层。
+ *
+ * [annotationsVisible] 为可选扩展字段（缺省 `true`，向后兼容）：
+ * - `false`：发起端隐藏了批注层，浏览器隐藏 canvas 标注且不可绘制（即使 allowAnnotation 为 true）；
+ * - `true`（或消息未携带）：批注层可见，按 [allowAnnotation] 决定是否允许绘制。
+ * 因 [ProtocolJson] 使用 `encodeDefaults = false`，默认值 `true` 时序列化省略该字段。
+ */
 @Serializable
 @SerialName("permission_update")
 data class PermissionUpdateMessage(
     val allowAnnotation: Boolean,
     val revision: Long,
+    val annotationsVisible: Boolean = true,
 ) : ServerMessage
 
 /** 错误通知；revision 可为空（握手阶段尚无会话）。 */
