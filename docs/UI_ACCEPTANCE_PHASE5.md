@@ -412,3 +412,35 @@
 - 质量门禁：154 项单测 0 失败、协议回归 8+14 项通过、`assembleDebug` 成功、`node --check` 通过、Chrome 全流程 0 console error；
 - 本组未改任何代码/协议/依赖；1 项非阻塞差异（配对遮罩弹出时未单独重置视角）已如实记录并给出 1 行修复建议，本次收尾**维持现状、暂不补修**，留作后续可选改动；
 - 15.7 的 5 条目视确认点不再阻塞收尾；如后续视觉复核发现问题，可按对应截图与章节定位回归。
+
+---
+
+## 16. 浏览器接收端显示微调（组 17，收尾后增量）
+
+> 用户于 2026-12-21 在“已进入项目收尾”后提出 4 项浏览器接收端小显示/交互调整。本批仅修改浏览器端 `web/www/index.html` 与文档，不改协议、不改 Android / PC / Kotlin 代码、不引入依赖，未执行 git / 打包。
+
+### 16.1 需求对照表
+
+| 需求 | 状态 | 实现与实测证据 |
+| --- | --- | --- |
+| 主悬浮按钮非编辑模式与应用端区分：小手图标（可拖动） | ✅ | `#fsMainBtn` 折叠态显示 `.fs-icon-hand`（Lucide hand 风格张开小手，22×22 / 24 viewBox / 1.8 描边，`accent` + `surfaceRaised` 底），展开态仍为眼睛；`aria-label="拖动工具栏或进入编辑（展开工具栏）"`、`title="拖动 / 编辑（展开）"`；Android / PC 折叠态仍为铅笔、展开三横线（1.5.5 / 3.8 已注明三端独立）。`group17/03`、`05` |
+| 全屏模式支持鼠标滚轮放大缩小 | ✅ | `onStageWheel` 监听 `el.stage` 的 `wheel`（`passive:false`），仅 `gestureModeActive()`（全屏 + 折叠态）拦截；以指针为缩放原点按 `scale × exp(−deltaY × 0.0015)` 平滑缩放，夹取 1x–3x 并保持平移夹取（画面铺满、不留黑边）；编辑态与非全屏不拦截。实测 CDP deltaY −100 → `scale(1.2523)` `translate(-113.04px, -72.67px)`；−500 → 3x 上限；+3000 → 1x 下限；编辑态/非全屏滚轮 `transform: none`。滚轮缩放后切编辑态画线 `draw_start.point=(0.387430, 0.444362)` 与反变换期望 `(0.387437, 0.444371)` 一致 |
+| 主按钮位置保存不变、向下展开；下方不足上移；仍放不下等比缩小 | ✅ | `layoutFsToolbar` 以**折叠态主按钮顶边**为 `yRatio` 锚点：`yRatio=0.2` 时折叠/展开主按钮 `top` 均为 `163.67px`（Δ=0），面板向下展开；`yRatio=0.85` 时展开主按钮上移到 `342.67px`、面板底 `788.33px = 800−12px`；1280×300 极矮视口应用 `scale(0.7709)`，面板 `top=12 / bottom=288.24 = 300−12`、9 键全部可见；按吸附侧 `transform-origin: top right / top left`，缩放态拖动坐标换算回样式坐标，左右视觉边距保持 12px |
+| 非全屏下方按钮「线宽」后跟颜色选择 | ✅ | 底部横条线宽组后新增 1px 分隔 + 6 色圆形色块 `.tool-swatch`（24px 色块 / 44×44 触摸区 / 选中 2px `accent` 外环），与设置弹框共享 `strokeColor`、`selectStrokeColor`、`updateControls` 与 `airboard.overlay.settings`；实测点蓝后底部色块与设置弹框同步高亮 `#007AFF`、存储写入 `{"color":"#007AFF","lineWidth":4,"panelAlpha":90}`。`group17/01`、`02` |
+
+### 16.2 文件清单
+
+| 文件 | 变更 | 说明 |
+| --- | --- | --- |
+| `web/www/index.html` | 相对组 3 基线净增 111 行至 4086 行（累计相对 HEAD +130 / −18，LF） | CSS `.tool-swatch`、`.fs-toolbar` 缩放锚点、主按钮小手图标；DOM 底部颜色组、`#fsMainBtn` 小手 SVG；JS 滚轮缩放 `onStageWheel`、主按钮锚点 `layoutFsToolbar` / `fsNaturalHeight`、拖动缩放坐标换算、色块绑定与 `updateControls` 同步 |
+| `docs/UI_DESIGN.md` | 1.5.5 / 3.4 / 3.8 / 3.10 / 4.1 / 5 / 5.1 同步 | 小手图标、底部颜色组、滚轮缩放、主按钮锚点与等比缩小、焦点顺序与文案基线 |
+| `docs/DEVICE_TEST_CHECKLIST.md` | 13.1 / 13.3 修订 + 新增 13.7（8 条） | 第 13 节增至 50 条可勾选项 |
+| `docs/UI_ACCEPTANCE_PHASE5.md` | 新增第 16 节 | 本验收汇总 |
+| `docs/screenshots/group17/` | 8 张 PNG | `01_nonfullscreen_color`、`02_nonfullscreen_blue`、`03_collapsed_hand`、`04_wheel_zoom_in`、`05_expanded_eye`、`06_anchor_expand_down`、`07_anchor_shift_up`、`08_short_viewport_scale`（该目录被 .gitignore 忽略） |
+
+### 16.3 验证结果与目视确认
+
+- **语法与页面**：两段内联 `<script>` `node --check` 通过；Chrome CDP 全流程 0 条 `console.error` / 未捕获异常。
+- **质量门禁**：`:composeApp:desktopTest --rerun-tasks --offline` 154 项 0 失败；`AIRBOARD_RUN_REGRESSION=1` `全部通过：8 项` + `全部通过：14 项`；`:composeApp:assembleDebug --offline` `BUILD SUCCESSFUL`。
+- **目视确认建议**：`group17/02`（底部线宽后颜色组观感）、`03`（小手图标辨识度）、`04`（滚轮缩放位置）、`06`/`07`/`08`（展开锚点不跳 / 上移贴底 / 极矮视口等比缩小观感）。
+- **残留 TODO**：沿用 15.6（配对遮罩弹出时不单独重置视角，维持现状）；其余无新增阻塞项。

@@ -509,6 +509,35 @@
       font-weight: 600;
       font-variant-numeric: tabular-nums;
     }
+    .tool-swatch {
+      flex: none;
+      width: 44px;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: transparent;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.08s ease;
+    }
+    .tool-swatch:hover:not(:disabled) { background: var(--surface-raised); }
+    .tool-swatch:active:not(:disabled) { transform: scale(0.96); }
+    .tool-swatch::before {
+      content: "";
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--swatch-color);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      outline: 2px solid transparent;
+      outline-offset: 2px;
+      transition: outline-color 0.15s ease;
+    }
+    .tool-swatch.active::before { outline-color: var(--accent); }
+    .tool-swatch:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
 
     /* =====================================================================
        全屏模式与全屏悬浮工具栏（组 1 全屏基础；组 2 竖排折叠/展开工具栏）
@@ -540,7 +569,8 @@
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
-      transition: left 0.2s ease, right 0.2s ease, top 0.2s ease;
+      transition: left 0.2s ease, right 0.2s ease, top 0.2s ease, transform 0.2s ease;
+      transform-origin: top right;
     }
     .fs-toolbar.is-dragging {
       transition: none;
@@ -577,7 +607,7 @@
     .fs-btn:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
     .fs-btn svg { display: block; pointer-events: none; }
 
-    /* 主按钮：折叠态（非编辑）铅笔 accent + surfaceRaised；展开态（编辑）眼睛 text 普通按钮色 */
+    /* 主按钮：折叠态（非编辑）小手（可拖动）accent + surfaceRaised；展开态（编辑）眼睛 text 普通按钮色 */
     .fs-main {
       background: var(--surface-raised);
       color: var(--accent);
@@ -592,7 +622,7 @@
       color: var(--text);
     }
     .fs-main .fs-icon-eye { display: none; }
-    .fs-toolbar.is-expanded .fs-main .fs-icon-pencil { display: none; }
+    .fs-toolbar.is-expanded .fs-main .fs-icon-hand { display: none; }
     .fs-toolbar.is-expanded .fs-main .fs-icon-eye { display: block; }
 
     .fs-sep {
@@ -1223,16 +1253,29 @@
             <span class="w-label">8</span>
           </button>
         </div>
+
+        <span class="tool-sep" aria-hidden="true"></span>
+
+        <div class="tool-group" role="group" aria-label="画笔颜色">
+          <button class="tool-swatch active" type="button" data-color="#FF3B30" style="--swatch-color:#FF3B30" aria-label="画笔颜色 红色" aria-pressed="true" title="红色" disabled aria-disabled="true"></button>
+          <button class="tool-swatch" type="button" data-color="#FFCC00" style="--swatch-color:#FFCC00" aria-label="画笔颜色 黄色" aria-pressed="false" title="黄色" disabled aria-disabled="true"></button>
+          <button class="tool-swatch" type="button" data-color="#34C759" style="--swatch-color:#34C759" aria-label="画笔颜色 绿色" aria-pressed="false" title="绿色" disabled aria-disabled="true"></button>
+          <button class="tool-swatch" type="button" data-color="#007AFF" style="--swatch-color:#007AFF" aria-label="画笔颜色 蓝色" aria-pressed="false" title="蓝色" disabled aria-disabled="true"></button>
+          <button class="tool-swatch" type="button" data-color="#000000" style="--swatch-color:#000000" aria-label="画笔颜色 黑色" aria-pressed="false" title="黑色" disabled aria-disabled="true"></button>
+          <button class="tool-swatch" type="button" data-color="#FFFFFF" style="--swatch-color:#FFFFFF" aria-label="画笔颜色 白色" aria-pressed="false" title="白色" disabled aria-disabled="true"></button>
+        </div>
         </div>
       </div>
     </main>
 
     <!-- 全屏悬浮工具栏（竖排：主按钮 → 工具 → 撤销 → 设置 → 横竖屏转换 ─ 退出全屏） -->
     <div id="fsToolbar" class="fs-toolbar" role="toolbar" aria-label="全屏工具栏" hidden>
-      <button id="fsMainBtn" class="fs-btn fs-main" type="button" aria-label="进入编辑并展开工具栏" aria-pressed="false" title="编辑（展开工具栏）">
-        <svg class="fs-icon-pencil" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 20l4.4-1 10.1-10.1a2.1 2.1 0 0 0-3-3L5.4 16 4 20z"></path>
-          <path d="M13.5 7.9l2.8 2.8"></path>
+      <button id="fsMainBtn" class="fs-btn fs-main" type="button" aria-label="拖动工具栏或进入编辑（展开工具栏）" aria-pressed="false" title="拖动 / 编辑（展开）">
+        <svg class="fs-icon-hand" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"></path>
+          <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"></path>
+          <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"></path>
+          <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
         </svg>
         <svg class="fs-icon-eye" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"></path>
@@ -1453,6 +1496,8 @@
       const VIEW_SCALE_MAX = 3;
       const GESTURE_DOUBLE_TAP_MS = 300;
       const GESTURE_DOUBLE_TAP_DIST = 24; // CSS px
+      const WHEEL_ZOOM_SENSITIVITY = 0.0015; // 滚轮缩放灵敏度：deltaY=100 约 0.86x
+      const FS_SCALE_MIN = 0.25; // 极矮视口等比缩放下限
 
       const STORAGE_KEY_CODE = 'airboard.code';
       const STORAGE_KEY_CLIENT = 'airboard.clientId';
@@ -1560,6 +1605,7 @@
       let fsPosition = { edge: 'right', yRatio: 0.5 };
       let fsDrag = null;
       let fsSuppressClick = false;
+      let fsToolbarScale = 1;
       // 画面视角变换（组 3）：缩放/平移仅全屏非编辑模式手势修改，不持久化
       let viewTransform = { scale: 1, tx: 0, ty: 0 };
       let gesturePointers = new Map(); // pointerId → { x, y }
@@ -1571,6 +1617,7 @@
       let toolButtons = [];
       let fsToolButtons = [];
       let widthButtons = [];
+      let toolbarColorButtons = [];
       let settingsColorButtons = [];
       let settingsSizeButtons = [];
       let el = {};
@@ -1723,6 +1770,7 @@
         toolButtons = Array.from(document.querySelectorAll('.tool-btn[data-tool]'));
         fsToolButtons = Array.from(document.querySelectorAll('.fs-btn[data-fs-tool]'));
         widthButtons = Array.from(document.querySelectorAll('.width-btn[data-width]'));
+        toolbarColorButtons = Array.from(document.querySelectorAll('.tool-swatch[data-color]'));
         settingsColorButtons = Array.from(document.querySelectorAll('.color-swatch[data-color]'));
         settingsSizeButtons = Array.from(document.querySelectorAll('.size-btn[data-size]'));
         clientName = getClientName();
@@ -1789,6 +1837,9 @@
         widthButtons.forEach((btn) => {
           btn.addEventListener('click', () => selectLineWidth(Number(btn.dataset.width)));
         });
+        toolbarColorButtons.forEach((btn) => {
+          btn.addEventListener('click', () => selectStrokeColor(btn.dataset.color));
+        });
         el.undoBtn.addEventListener('click', requestUndo);
         el.clearBtn.addEventListener('click', openConfirm);
 
@@ -1831,6 +1882,7 @@
         // 指针：Pointer Events 同时覆盖鼠标、触摸与手写笔
         el.board.addEventListener('pointerdown', onPointerDown);
         el.board.addEventListener('pointermove', onPointerMove);
+        el.stage.addEventListener('wheel', onStageWheel, { passive: false });
         el.board.addEventListener('lostpointercapture', (event) => {
           onGesturePointerEnd(event);
           finishLocalGesture(event, true);
@@ -2067,22 +2119,50 @@
         }));
       }
 
+      // 临时按折叠态测量高度（同步强制布局，不经过绘制帧，无闪烁）
+      function fsNaturalHeight(forceCollapsed) {
+        if (!el.fsToolbar) return 0;
+        const restore = forceCollapsed && el.fsToolbar.classList.contains('is-expanded')
+          && el.fsPanel && !el.fsPanel.hidden;
+        if (restore) el.fsPanel.hidden = true;
+        const height = el.fsToolbar.offsetHeight;
+        if (restore) el.fsPanel.hidden = false;
+        return height;
+      }
+
+      // 主按钮位置由 yRatio 在「折叠态」可用行程中锚定：
+      // 展开向下且主按钮不动；下方不足则整体上移贴底；整框仍高于视口则等比缩小。
       function layoutFsToolbar() {
         if (!el.fsToolbar || el.fsToolbar.hidden) return;
         const margin = 12;
         const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-        const rect = el.fsToolbar.getBoundingClientRect();
-        const height = rect.height || 0;
-        const avail = Math.max(0, vh - height - margin * 2);
-        const top = margin + clamp01(fsPosition.yRatio) * avail;
+        const collapsedHeight = fsNaturalHeight(true);
+        const naturalHeight = fsNaturalHeight(false);
+        const anchorAvail = Math.max(0, vh - margin * 2 - collapsedHeight);
+        const anchorTop = margin + clamp01(fsPosition.yRatio) * anchorAvail;
+
+        let top = anchorTop;
+        let scale = 1;
+        if (anchorTop + naturalHeight > vh - margin) {
+          const fitAvail = Math.max(1, vh - margin * 2);
+          if (naturalHeight <= fitAvail) {
+            top = Math.max(margin, vh - margin - naturalHeight);
+          } else {
+            scale = Math.max(FS_SCALE_MIN, fitAvail / naturalHeight);
+            top = margin;
+          }
+        }
+        fsToolbarScale = scale;
+        el.fsToolbar.style.transformOrigin = fsPosition.edge === 'left' ? 'top left' : 'top right';
+        el.fsToolbar.style.transform = scale < 1 ? 'scale(' + scale.toFixed(4) + ')' : '';
+        el.fsToolbar.style.top = Math.round(top) + 'px';
         if (fsPosition.edge === 'left') {
           el.fsToolbar.style.left = 'calc(12px + env(safe-area-inset-left, 0px))';
           el.fsToolbar.style.right = 'auto';
         } else {
           el.fsToolbar.style.left = 'auto';
-          el.fsToolbar.style.right = 'calc(12px + env(safe-area-inset-right, 0px))';
+          el.fsToolbar.style.right = 'calc(' + margin + 'px + env(safe-area-inset-right, 0px))';
         }
-        el.fsToolbar.style.top = Math.round(top) + 'px';
       }
 
       function applyFsPanelState() {
@@ -2090,8 +2170,8 @@
         el.fsToolbar.classList.toggle('is-expanded', fsPanelExpanded);
         el.fsPanel.hidden = !fsPanelExpanded;
         el.fsMainBtn.setAttribute('aria-pressed', String(fsPanelExpanded));
-        el.fsMainBtn.setAttribute('aria-label', fsPanelExpanded ? '退出编辑并折叠工具栏' : '进入编辑并展开工具栏');
-        el.fsMainBtn.title = fsPanelExpanded ? '退出编辑（折叠）' : '编辑（展开）';
+        el.fsMainBtn.setAttribute('aria-label', fsPanelExpanded ? '退出编辑并折叠工具栏' : '拖动工具栏或进入编辑（展开工具栏）');
+        el.fsMainBtn.title = fsPanelExpanded ? '退出编辑（折叠）' : '拖动 / 编辑（展开）';
       }
 
       function setFsPanelExpanded(expanded) {
@@ -2132,6 +2212,7 @@
         if (fsDrag) return;
         fsSuppressClick = false;
         const rect = el.fsToolbar.getBoundingClientRect();
+        const unscaledWidth = el.fsToolbar.offsetWidth || rect.width;
         fsDrag = {
           pointerId: event.pointerId,
           startX: event.clientX,
@@ -2140,6 +2221,8 @@
           offsetY: event.clientY - rect.top,
           width: rect.width,
           height: rect.height,
+          styleToVisualX: fsPosition.edge === 'right' && fsToolbarScale < 1
+            ? (1 - fsToolbarScale) * unscaledWidth : 0,
           moved: false,
           currentLeft: rect.left,
           currentTop: rect.top,
@@ -2166,7 +2249,7 @@
         const top = Math.min(maxTop, Math.max(margin, event.clientY - drag.offsetY));
         drag.currentLeft = left;
         drag.currentTop = top;
-        el.fsToolbar.style.left = Math.round(left) + 'px';
+        el.fsToolbar.style.left = Math.round(left - drag.styleToVisualX) + 'px';
         el.fsToolbar.style.right = 'auto';
         el.fsToolbar.style.top = Math.round(top) + 'px';
       }
@@ -2188,7 +2271,9 @@
         const centerX = drag.currentLeft + drag.width / 2;
         const edge = centerX < window.innerWidth / 2 ? 'left' : 'right';
         const margin = 12;
-        const avail = Math.max(0, window.innerHeight - drag.height - margin * 2);
+        const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+        const collapsedHeight = fsNaturalHeight(true);
+        const avail = Math.max(0, vh - margin * 2 - collapsedHeight);
         const yRatio = avail > 0 ? clamp01((drag.currentTop - margin) / avail) : 0.5;
         fsPosition = { edge, yRatio };
         saveOverlayPosition();
@@ -2398,6 +2483,14 @@
 
         widthButtons.forEach((btn) => {
           const active = Number(btn.dataset.width) === lineWidth;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-pressed', String(active));
+          btn.disabled = !drawable;
+          btn.setAttribute('aria-disabled', String(!drawable));
+        });
+
+        toolbarColorButtons.forEach((btn) => {
+          const active = btn.dataset.color === strokeColor;
           btn.classList.toggle('active', active);
           btn.setAttribute('aria-pressed', String(active));
           btn.disabled = !drawable;
@@ -3300,8 +3393,27 @@
       }
 
       // ===================================================================
-      // 画面视角变换与手势（组 3）
+      // 画面视角变换与手势（组 3；组 17 增补鼠标滚轮缩放）
       // ===================================================================
+      // 桌面鼠标滚轮：仅在全屏折叠（非编辑）态以指针位置为原点 1x–3x 缩放
+      function onStageWheel(event) {
+        if (!gestureModeActive() || !event.cancelable) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2
+          ? (window.innerHeight || document.documentElement.clientHeight || 0) : 1;
+        const delta = event.deltaY * unit;
+        const factor = Math.exp(-delta * WHEEL_ZOOM_SENSITIVITY);
+        const nextScale = Math.min(VIEW_SCALE_MAX, Math.max(VIEW_SCALE_MIN, viewTransform.scale * factor));
+        if (nextScale === viewTransform.scale) return;
+        const pivot = stageLocalPoint(event.clientX, event.clientY);
+        const contentX = (pivot.x - viewTransform.tx) / viewTransform.scale;
+        const contentY = (pivot.y - viewTransform.ty) / viewTransform.scale;
+        viewTransform.scale = nextScale;
+        viewTransform.tx = pivot.x - contentX * nextScale;
+        viewTransform.ty = pivot.y - contentY * nextScale;
+        lastTapTime = 0;
+        applyViewTransform();
+      }
       // 非编辑模式手势仅在“全屏 + 折叠态”生效；非全屏/编辑态手势禁用
       function gestureModeActive() {
         return fullscreenActive && !fsPanelExpanded;
