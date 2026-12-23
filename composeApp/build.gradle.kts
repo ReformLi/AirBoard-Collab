@@ -48,11 +48,6 @@ val appVersion: String = run {
     raw
 }
 
-// Compose 1.7.3 的 MacVersionChecker 要求主版本 > 0；APP_VERSION 为 0.x 时 macOS 包版本改用 1.0.0，
-// 其余平台与 Android 统一使用 APP_VERSION（详见 docs/PHASE2_PLAN.md 批次 4 记录）。
-val macPackageVersion: String =
-    if ((appVersion.substringBefore('.').toIntOrNull() ?: 0) > 0) appVersion else "1.0.0"
-
 // ===== 桌面打包图标生成（JDK 自带 BufferedImage + Graphics2D + ImageIO，不引入新依赖） =====
 
 fun drawAirBoardIcon(size: Int): BufferedImage {
@@ -346,11 +341,13 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.kotlinx.coroutines.android)
+            implementation(libs.zxing.core)
         }
 
         desktopMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)
+            implementation(libs.zxing.core)
         }
     }
 }
@@ -414,8 +411,8 @@ compose.desktop {
                 iconFile.set(layout.buildDirectory.file("generated/packaging/icons/airboard.icns"))
                 bundleID = "com.hpu.airboard"
                 packageName = "AirBoard"
-                packageVersion = macPackageVersion
-                packageBuildVersion = macPackageVersion
+                packageVersion = appVersion
+                packageBuildVersion = appVersion
                 appCategory = "public.app-category.productivity"
             }
             linux {

@@ -522,3 +522,88 @@
 ### 17.8 是否建议进入“项目收尾”
 
 **建议进入项目收尾**：组 18 四批已全部完成，167 项单测、8+14 项回归、assembleDebug 与四端真机/浏览器实测全绿，文档与验收截图已统一；仅剩上述既有降级 TODO 与规范歧义说明，无阻塞项。待用户最终目视确认。
+
+## 18. 组 19：配对二维码 + 浏览器导出 PNG（文档更新 + 导出所见即所得 + 最终验收，2026-12-23）
+
+> 前置：组 19 组 1（二维码 + 浏览器 `?code=` 自动配对）、组 2（浏览器导出 PNG）已完成。本组 = 1 个小代码修复（导出「所见即所得」）+ 三份文档更新 + 最终验收截图；不改 Android / PC 其他功能、不改协议、不执行 git / 打包命令。
+
+### 18.1 验收基线
+
+| 项目 | 结果 |
+| --- | --- |
+| `node --check`（抽取两段内联脚本，改前 / 改后） | 全部通过 |
+| `:composeApp:desktopTest --rerun-tasks --offline` | **175 项，0 失败 / 0 错误 / 0 跳过**（组 18 基线 171 + 组 19 `PairingQrTest` 4 项） |
+| `AIRBOARD_RUN_REGRESSION=1`（`*KtorAirBoardServerIntegrationTest*`） | **全部通过：8 项** + **全部通过：14 项** |
+| `:composeApp:assembleDebug --offline` | `BUILD SUCCESSFUL` |
+| Chrome CDP 实测（组 2 导出 16/16；组 3 所见即所得 6/6） | **22/22 通过**，0 JS 错误；PNG 尺寸 / 像素采样 / 文件名 / busy / 无画面禁用 / 隐藏与恢复均验证 |
+| 真机 / 桌面实测（组 1） | Android HWI-AL00 + PC + Chrome 自动配对与错误码降级通过；Android 二维码弹窗关闭前后截图字节一致 |
+| 文档自检 | `UI_DESIGN.md` 2.1–2.2 / 2.5 / 2.7 / 3.12 / 3.13 / 4.1 / 5 / 5.1 与实现一致；`DEVICE_TEST_CHECKLIST.md` 新增第 15 节与实现一致 |
+
+### 18.2 文件清单
+
+| 文件 | 行数 | 本轮变更 |
+| --- | ---: | --- |
+| `web/www/index.html` | 4328（本组 +2） | 3.1 小修：`composePngBlob` 中标注层绘制包入 `if (annotationsVisible)`，实现导出「所见即所得」 |
+| `docs/UI_DESIGN.md` | 814（+34） | 2.1 布局图与 2.2 增「配对二维码入口（组 19）」及 zxing 依赖；2.5 / 2.7 二维码入口与弹窗；3.2 交叉引用；新增 3.12 扫码自动配对、3.13 导出 PNG（含所见即所得）；4.1 焦点顺序；第 5 / 5.1 节组件清单与文案基线 |
+| `docs/DEVICE_TEST_CHECKLIST.md` | 620（+35） | 新增第 15 节（15.1 二维码、15.2 自动配对、15.3 导出 PNG、15.4 无回归，共 24 条可勾选项） |
+| `docs/UI_ACCEPTANCE_PHASE5.md` | 599（+75） | 新增第 18 节最终验收汇总、需求对照表、截图汇总、自检、残留 TODO 与目视确认项 |
+| `docs/screenshots/group19b/` | 新增 4 张 | `07_export_visible`、`08_export_hidden`、`09_export_restored`、`10_wysiwyg_compare`（左右对比图）；连同组 2 的 6 张共 10 张 |
+
+代码文件（组 1 / 组 2 已交付，本组未改）：`gradle/libs.versions.toml`、`composeApp/build.gradle.kts`、`PairingQr.kt`、`PairingQrCodeImage.kt` 及两平台 actual、`App.kt`、`PairingQrTest.kt`、`web/www/index.html`（组 1 / 组 2 改动部分）；协议未改。
+
+### 18.3 需求对照表（组 19 全部需求）
+
+| 需求 | 状态 | 实现与实测证据 |
+| --- | --- | --- |
+| 二维码生成（180dp、白底黑码、4 模块静区）与依赖 `com.google.zxing:core:3.5.3` | ✅ | `expect/actual` 输出 `Bitmap` / `BufferedImage`；`group19/02_android_qr_visible.png`、`05_pc_qr_visible.png` |
+| 首页二维码入口与弹窗（共享中、48dp 触摸目标、AlertDialog + URL 文案） | ✅ | `App.kt` 地址行「复制」左侧「二维码」芯片 +「扫码配对」弹窗；未共享无入口 |
+| 切换不跳动（方案 B 弹窗，卡片高度/按钮位置不变） | ✅ | Android 弹窗关闭前后截图字节一致（193716 B）；`group19/01`、`03`、`04`、`06` |
+| 浏览器 `?code=` 自动配对（成功清参、失败降级、非 6 位忽略、`authenticated` 判据） | ✅ | `autoPairCodeFromUrl` / `history.replaceState` / `authenticated`；`group19/07_browser_auto_pair.png`、`08_browser_bad_code.png` |
+| `showPairingOverlay()` 补 `resetViewTransform(false)` | ✅ | 已实现并写入文档 3.2 / 3.12；关闭 17.6 第 1 条 TODO |
+| 导出 PNG 两处按钮（底部横条 + 全屏展开态） | ✅ | 底部颜色组后独立「导出」组；全屏撤销与设置之间；`group19b/01`、`04` |
+| 全屏折叠态导出保持现状（文档注明） | ✅ | 折叠态无导出入口；文档 3.13 与 5.1 说明退出全屏或展开后导出 |
+| 导出内容（帧原始分辨率 + 全部标注、忽略缩放/平移、空标注） | ✅ | 两层离屏 canvas + `drawStrokeTo` 共用；16/16 CDP 像素采样；`group19b/02`、`03`、`05` |
+| **导出所见即所得（隐藏批注层不含标注，恢复后保留 strokes）** | ✅ | 3.1 `if (annotationsVisible)` 包裹标注层绘制；6/6 CDP 验证；`group19b/07`–`10` |
+| 无画面禁用、文件名、busy 防连点、移动端降级、无 console error | ✅ | `airboard-YYYYMMDD-HHMMSS.png`；`exportBusy` + spinner；iOS 新标签 +「长按图片保存」；`group19b/06` |
+
+### 18.4 四端截图汇总
+
+- **Android（组 19，3 张）**：`docs/screenshots/group19/01_android_qr_hidden.png`、`02_android_qr_visible.png`、`03_android_qr_hidden_after.png`（入口隐藏 / 弹窗 / 关闭后卡片不变）。
+- **PC（组 19，3 张）**：`docs/screenshots/group19/04_pc_qr_hidden.png`、`05_pc_qr_visible.png`、`06_pc_qr_hidden_after.png`。
+- **浏览器（组 19，2 张）**：`docs/screenshots/group19/07_browser_auto_pair.png`、`08_browser_bad_code.png`；总览画廊 `group19/overview.html`。
+- **浏览器导出（组 19b，10 张）**：`docs/screenshots/group19b/` `01` 底部按钮、`02` 有标注导出、`03` 空标注导出、`04` 全屏工具栏、`05` 缩放后导出、`06` 无画面禁用、`07`–`09` 可见/隐藏/恢复导出、`10_wysiwyg_compare.png` 左右对比。
+
+### 18.5 与 `UI_DESIGN.md` 一致性自检与关键决策
+
+- **关键决策 1（所见即所得实现）**：`composePngBlob` 在 `annotationsVisible=false` 时跳过标注层绘制（只导出画面），`true` 时正常重绘全部 strokes；仅影响导出渲染，不影响本地 `strokes` 数据；文档 3.13 与 5.1 同步注明。
+- **关键决策 2（全屏折叠态导出）**：保持现状不改代码；文档 3.13 注明「全屏折叠态想导出可按 Esc / 返回退出全屏后在底部横条操作，或点主按钮展开后导出」。
+- **文档结构**：二维码入口/弹窗写入 2.1 / 2.2 / 2.5 / 2.7（含 `com.google.zxing:core:3.5.3` 依赖）；自动配对独立为 3.12；导出 PNG 独立为 3.13；4.1 焦点顺序、第 5 节组件清单（`QrEntryChip` / `QrDialog` / `ExportButton`）与 5.1 文案基线同步更新。
+- **规范歧义**：无新增；组 1 以页面内 `authenticated` 而非 `sessionStorage.clientId` 作为已配对判据（clientId 页面首次加载即写入），已按实现写入文档 3.12。
+
+### 18.6 残留 TODO
+
+> 本节为当前有效汇总（与 `README.md` 第 12 节「已知限制与残留 TODO」一致）；15.6 / 17.6 / 第 4 节均为历史批次记录，事实描述不回溯修改。
+
+- 17.6 第 1 条「浏览器弹出配对遮罩时不单独重置缩放/平移视角」**已由组 19 组 1 补修关闭**（`resetViewTransform(false)`）。
+- macOS / Linux PC 透明区域点击穿透按能力降级、尚未在对应平台实测。
+- iOS 实体机下载降级未实测（按 UA 判定 + `window.open` / `<a download>` 双降级，桌面 Chrome 的 `a.download` 路径已验证）。
+- PC 编辑态全屏拦截鼠标（预期行为；「隐藏工具栏时退出编辑」由 commonMain 状态机与单测保证）。
+- 横竖屏 lock 在 iOS Safari / 桌面浏览器静默降级（平台限制，按钮禁用）。
+- H.264 / WebRTC 低延迟推流评估结论「以后再说（当前不实现）」，见 `docs/H264_WEBRTC_EVAL.md`。
+- 方案 A 二次渲染为已知设计（web 端去重方案 B 仅设计未实施，见 `docs/WEB_DEDUP_DESIGN.md`）。
+- `group18b/10`–`13` 通知栏截图仍显示微调前 Action 文案、首页截图仍显示去框前地址胶囊，如需与实现一致需补拍。
+- 桌面安装包/便携包未签名、未公证，仅用于本地验证与自用分发。
+
+### 18.7 需用户目视确认的关键项（最多 5 条）
+
+1. `group19/02_android_qr_visible.png` 与 `03_android_qr_hidden_after.png`：Android「扫码配对」弹窗与关闭后卡片/按钮位置不变。
+2. `group19/05_pc_qr_visible.png` 与 `06_pc_qr_hidden_after.png`：PC 二维码弹窗与关闭后不跳动。
+3. `group19b/01_bottom_toolbar_export.png` 与 `04_fullscreen_toolbar_export.png`：两处导出按钮位置与图标。
+4. `group19b/10_wysiwyg_compare.png`：隐藏批注层导出（左，仅画面）vs 恢复后导出（右，含标注）对比。
+5. `group19/07_browser_auto_pair.png` 与 `08_browser_bad_code.png`：扫码自动配对成功与错误码降级。
+
+### 18.8 是否建议进入“项目收尾”
+
+**建议进入项目收尾**：组 19 三组已全部完成，175 项单测、8+14 项回归、assembleDebug、`node --check`、Chrome CDP 22/22 与 Android / PC / Chrome 真机实测全绿；文档与四端截图已统一，无阻塞项。待用户最终目视确认。
+
+**收尾状态（2026-12-23）**：版本号 `1.0.0` 单一来源与 macOS 特例清理完成，README 定稿、文档与残留 TODO 已同步；详见 `README.md` 第 12 节与本文件 18.6，可提交。

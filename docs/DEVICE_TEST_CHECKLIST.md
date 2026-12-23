@@ -583,3 +583,38 @@ curl -s -o frame.jpg -w "%{http_code} %{size_download}\n" http://192.168.1.23:80
 ### 14.8 无回归
 
 - [ ] `:composeApp:desktopTest --rerun-tasks --offline` 167 项 0 失败；`AIRBOARD_RUN_REGRESSION=1` 输出「全部通过：8 项」「全部通过：14 项」；`:composeApp:assembleDebug --offline` 成功。
+
+## 15. 配对二维码 + 浏览器导出 PNG 验收（组 19 组 1–3）
+
+> 规范：`UI_DESIGN.md` 2.1–2.2 / 2.5 / 2.7 / 3.12 / 3.13 / 5 / 5.1；唯一新依赖 `com.google.zxing:core:3.5.3`（纯 Java，Android / Desktop 通用）。
+> 自动化基线：`:composeApp:desktopTest --rerun-tasks --offline` **175 项**；`AIRBOARD_RUN_REGRESSION=1` **8 + 14 项**；`:composeApp:assembleDebug --offline` 成功；`node --check` 改前 / 改后通过。
+> 截图证据：`docs/screenshots/group19/`（二维码 + 自动配对，8 张 + overview.html）、`docs/screenshots/group19b/`（导出 PNG + 所见即所得，10 张）。
+
+### 15.1 发起端首页二维码（Android + PC）
+
+- [ ] 共享中且配对码就绪时地址行「复制」左侧显示「二维码」芯片（48dp 触摸目标，与「复制」并列、行高与卡片高度不变）；未共享 / 启动中 / 停止中 / 错误时无入口。
+- [ ] 点击弹出 Material3 `AlertDialog`「扫码配对」：说明「用同伴手机浏览器扫描二维码，自动进入共享页面」、180dp 白底黑码 + 4 模块静区、等宽 11sp URL `http://<IP>:<port>/?code=<6位配对码>`、按钮「关闭」。
+- [ ] 切换 / 关闭弹窗不跳动：Android 关闭前后首页截图字节一致（193716 B）；PC 卡片高度与按钮位置不变。
+- [ ] 二维码内容可被手机浏览器扫码识别并进入 15.2 流程。
+
+### 15.2 浏览器 `?code=` 自动配对
+
+- [ ] 扫码打开 `?code=6位数字` → 自动填码并提交，成功后跳过遮罩直接进入共享页；URL 中 `code` 参数由 `history.replaceState` 清除（刷新不重复配对、链接不泄露配对码）。
+- [ ] 错误码（如 `INVALID_CODE`）→ 显示遮罩 + 错误提示 + 保留已输入 6 位内容供修改；不自动重试，无 console error。
+- [ ] 非 6 位 / 含非数字 / 无 `code` 参数 → 忽略并走正常手动配对；已认证（`authenticated`）时忽略 `?code=`（不依赖 `sessionStorage` 的 `clientId`）。
+- [ ] `showPairingOverlay()` 展示遮罩时调用 `resetViewTransform(false)` 复位画面缩放/平移。
+
+### 15.3 浏览器导出 PNG（组 19 组 2/3）
+
+- [ ] 两处按钮：非全屏底部横条颜色组后独立「导出」组（最右，一直可见）；全屏悬浮工具栏展开态「撤销」与「设置」之间；全屏折叠态无导出入口（按 Esc / 返回退出全屏后在底部横条导出，或点主按钮展开后导出）。
+- [ ] 导出内容：帧原始分辨率 `naturalWidth × naturalHeight` + 全部标注按归一化坐标重绘；像素采样验证画面色块与标注均存在，标注外背景未被 eraser 擦除。
+- [ ] 忽略当前缩放/平移：设置 `stageContent` 变换为 `translate(120px, 60px) scale(2.4)` 后导出仍是完整帧 + 全部标注，而非当前缩放视图。
+- [ ] **所见即所得（组 3 决策 1）**：发起端隐藏批注层（`annotationsVisible=false`）→ 导出 PNG 仅含画面、无标注；恢复后本地 `strokes` 未丢失、导出再次含标注（`group19b/10_wysiwyg_compare.png` 左右对比）。
+- [ ] 空标注时导出只有画面；无画面（`frameReady=false` / 503 / 等待）时两处按钮均禁用（`disabled` + `aria-disabled="true"`）。
+- [ ] 文件名 `airboard-<YYYYMMDD-HHMMSS>.png`；导出期间按钮 busy（旋转指示器 + 禁用防连点），完成后恢复；无 console error。
+- [ ] 移动端降级：iOS Safari（含 iPadOS 伪装 Mac）直接新标签打开 + 提示“已在新标签打开，长按图片保存”；`window.open` 被拦截降级 `<a download>`；其他平台先 `a.download`，失败降级新标签。
+- [ ] 实现要点：离屏两层 canvas（标注层独立 → 合成），eraser 的 `destination-out` 只擦标注层不擦画面；`drawStrokeTo(ctx, stroke, W, H, scale)` 屏幕与导出共用。
+
+### 15.4 无回归
+
+- [ ] `:composeApp:desktopTest --rerun-tasks --offline` 175 项 0 失败；`AIRBOARD_RUN_REGRESSION=1` 输出「全部通过：8 项」「全部通过：14 项」；`:composeApp:assembleDebug --offline` 成功；改前 / 改后 `node --check` 两段内联脚本通过。

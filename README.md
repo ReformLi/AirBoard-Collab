@@ -1,5 +1,7 @@
 # AirBoard-Collab（同屏批注）
 
+> **当前版本：`1.0.0`**（唯一来源 `composeApp/src/commonMain/kotlin/com/hpu/airboard/core/AppConfig.kt` 的 `APP_VERSION`，构建期自动同步到 Android `versionName`、桌面 `packageVersion` 与 `/status.version`）｜**状态：Phase 1–3 全部完成，进入 1.0.0 收尾**
+
 ## 1. 项目概述
 
 **AirBoard-Collab（同屏批注）** 是一款纯局域网环境下的跨平台屏幕共享与实时批注协作工具。
@@ -25,9 +27,9 @@
 
 | 端               | 角色                            | 说明                              |
 | --------------- | ----------------------------- | ------------------------------- |
-| **Android 发起端** | 屏幕采集 + 本地 HTTP/WS 服务 + 标注渲染   | Android 手机 App，第一阶段优先落地         |
-| **PC 发起端**      | 桌面屏幕采集 + 本地 HTTP/WS 服务 + 标注渲染 | Windows/macOS/Linux 桌面应用，第二阶段接入 |
-| **浏览器接收端**      | 零安装观看 + 实时批注                  | 任意设备浏览器：PC、平板、手机、其他系统均可         |
+| **Android 发起端** | 屏幕采集 + 本地 HTTP/WS 服务 + 标注渲染   | Android 8.0+ 手机 App（已实现，含全屏悬浮批注层）         |
+| **PC 发起端**      | 桌面屏幕采集 + 本地 HTTP/WS 服务 + 标注渲染 | Windows/macOS/Linux 桌面应用（已实现，含透明置顶批注层） |
+| **浏览器接收端**      | 零安装观看 + 实时批注                  | 任意设备现代浏览器：PC、平板、手机、其他系统均可（已实现）         |
 | **HarmonyOS 端** | 归档/参考实现                       | 保留已有协议与网页代码，不再主开发               |
 
 ---
@@ -49,7 +51,7 @@
 接收端（任意设备浏览器）
   ├─ 访问 http://发起端IP:8080
   ├─ 输入 6 位配对码
-  ├─ 轮询或按需拉取 /frame.jpg 显示画面
+  ├─ 每 500ms 轮询 /status 对比 frameSeq，仅变化时按需拉取 /frame.jpg 显示画面
   └─ Canvas 画板绘制标注 → WebSocket 回传 → 发起端实时渲染
 ```
 
@@ -57,7 +59,7 @@
 
 - **第一阶段**：HTTP 轮询 JPEG（`/frame.jpg`）显示画面，WebSocket 承载标注信令；
 - **第二阶段（已实现，Phase 3-2）**：静态屏幕按需推帧 —— 采集端 32×32 网格采样变化检测（仅变化才编码并递增 `frameSeq`）、连续无变化后自适应降频（约 8fps → 2fps，变化后 5 秒恢复窗口）、无 WS 客户端且 15 秒内无 `/status`/`/frame.jpg` 请求时暂停采集与编码（保留最后一帧）、浏览器每 500ms 轮询 `/status` 对比 `frameSeq` 仅在变化时拉取 `/frame.jpg`；详见 `docs/ARCHITECTURE.md` 第 11 节；
-- **后续**：评估 H.264 / WebRTC 低延迟推流，但不得破坏现有 JSON 标注协议。
+- **后续**：H.264 / WebRTC 低延迟推流评估结论为「以后再说（当前不实现）」，不得破坏现有 JSON 标注协议；决策记录见 `docs/H264_WEBRTC_EVAL.md`。
 
 ### 3.3 跨平台复用策略
 
@@ -98,17 +100,23 @@
   - 第二阶段：Android 全屏悬浮批注层 —— **Phase 3-1 已补全观看模式（Android 8.0 / API 26+ 全部支持；Phase 3-2 子批次 0 已恢复 Android 9 及以下支持）**（`SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 透明全屏悬浮层，观看模式 `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` 触摸穿透；**已移除 `FLAG_SECURE`（实测 Android 9 / Android 15 模拟器均整屏黑屏），采用方案 A：接受悬浮层标注被 `/frame.jpg` 采集并在浏览器端二次渲染（视觉验证与本地 canvas 重合、无明显重影）**；首页“悬浮批注层”卡片在用户手动授权后提供开启 / 关闭 / 隐藏开关，停止共享或系统结束投影时自动移除）；
   - **Phase 3-2 子批次 1 已实现悬浮层触摸绘制 + 模式切换 + 回传**：右下角独立悬浮工具栏（`TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`）提供“编辑 / 完成”模式切换、画笔 / 矩形 / 箭头 / 橡皮、线宽 2 / 4 / 8、撤销、清空；绘制模式移除主悬浮层 `FLAG_NOT_TOUCHABLE`（拦截触摸，保留 `FLAG_NOT_FOCUSABLE` 不抢焦点、不拦截系统返回 / 主页手势），退出后恢复触摸穿透；笔画经 `AirBoardController` 本地提交入口（固定 `clientId = "android-overlay"`）走与 WS 客户端相同的 `StrokeStore` + 广播路径，语义与浏览器一致（归一化坐标、线宽档位、四工具、撤销只删自己、清空全部）；**已知副作用：工具栏为独立悬浮窗口，会被 `/frame.jpg` 采集，浏览器端能在画面中看到工具栏，这是方案 A 的已知表现**（详见 `docs/ARCHITECTURE.md` 第 12 节、`docs/UI_DESIGN.md` 2.6）；PC 桌面透明置顶层已于 Phase 3-3 实现：AWT `JWindow` 全屏透明置顶窗口 + AWT 自绘工具栏，`clientId = "desktop-overlay"`，Windows 透明区域可点击穿透、绘制模式整窗命中，macOS / Linux 按能力检测并降级；详见 `docs/ARCHITECTURE.md` 第 13 节与 `docs/UI_DESIGN.md` 2.7；
   - 注意避免发起端采集到自己的标注层造成递归或重复画面，按平台处理（Android 8.0+ 统一采用方案 A：放弃 `FLAG_SECURE` 接受二次渲染 + 隐藏开关兜底；若要彻底去重可评估“web 端去重渲染”方案 B 见 `docs/WEB_DEDUP_DESIGN.md`；详见 `docs/ARCHITECTURE.md` 第 10 节）。
+- **通知栏快捷操作（Android）**：前台服务通知提供「开启批注层 / 隐藏工具栏 / 显示工具栏 / 授权悬浮窗」Action，并根据授权与显隐状态动态更新 ContentText（`docs/UI_DESIGN.md` 2.8）。
+- **悬浮框折叠 / 拖动 / 设置弹框**：Android 右下角悬浮工具栏支持折叠展开、长按拖动与左右边缘吸附、独立全屏设置弹框（6 色 / 线宽 2·4·8 / 面板透明度 30–100% / 清空图层）；PC 置顶工具栏支持拖动、悬停 450ms 自绘提示气泡、颜色/大小/透明度二级 hover 子框与位置持久化（`docs/UI_DESIGN.md` 2.6 / 2.7 / 2.9）。
+- **批注层与工具栏拆开 + 首页双开关**：「隐藏批注层」通过 `permission_update.annotationsVisible` 跨端同步（含隐藏期间新连接补发）；「隐藏工具栏」为本地显隐。首页提供独立的「悬浮/置顶批注层」与「浏览器标注」开关，未共享时无二维码入口（`docs/UI_DESIGN.md` 2.5 / 2.7）。
+- **配对二维码**：共享中地址行提供「二维码」芯片与「扫码配对」弹窗（180dp、白底黑码、4 模块静区），内容为 `http://<IP>:<port>/?code=<6位配对码>`；弹窗采用浮层方案，卡片高度与按钮位置不跳动。依赖 `com.google.zxing:core:3.5.3`（纯 Java，Android / Desktop 通用，无新增权限）。
+- **首页地址样式**：局域网 URL 无框单行展示，宽屏 18sp、窄屏按可用宽度相对缩小（下限 11sp），不换行不省略；「复制」「二维码」并列 48dp 触摸目标。
 
 ### 4.2 浏览器接收端（设备不限）
 
-- 访问 `http://发起端IP:8080`；
-- 输入 6 位配对码完成认证；
-- 显示实时画面；
+- **系统要求**：支持 HTML5 Canvas、WebSocket 的现代浏览器（Chrome / Edge / Firefox / Safari）；Android Chrome 全屏支持 `screen.orientation.lock`，iOS Safari 与桌面静默降级；软件要求见 4.1 Android 8.0+（`minSdk 26`）。
+- 访问 `http://发起端IP:8080`，输入 6 位配对码完成认证；或扫描发起端二维码打开 `?code=<6位配对码>` **自动配对**（`history.replaceState` 清参；失败显示遮罩与错误提示；已认证时忽略 `?code=`）；
+- 显示实时画面（每 500ms 轮询 `/status`，仅 `frameSeq` 变化时拉取 `/frame.jpg`）；
 - 上层叠加透明 `<canvas>` 画板；
-- 工具栏支持：画笔、矩形、箭头、橡皮擦、撤销、清空、线宽；
-- 通过 WebSocket 发送/接收标注信令；
-- 显示连接状态、自动重连；
-- 支持鼠标与触摸操作；
+- 工具栏支持：画笔、矩形、箭头、橡皮擦、撤销、清空、线宽、6 色调色板；
+- 通过 WebSocket 发送/接收标注信令；显示连接状态、自动重连；支持鼠标与触摸操作；
+- 接收发起端 `allowAnnotation` / `annotationsVisible` 同步，只读与批注层隐藏态统一置灰；
+- **全屏 + 手势**：全屏观看时右侧竖排悬浮工具栏（折叠＝主按钮，展开＝工具/撤销/设置/横竖屏转换/退出全屏）；非编辑态支持滚轮缩放、拖动平移、双击还原与双指捏合，标注坐标按视角反变换；
+- **导出 PNG**：底部横条（最右独立导出组）与全屏悬浮工具栏展开态（撤销与设置之间）各提供导出按钮；按帧原始分辨率导出当前画面 + 标注，**忽略当前缩放/平移**，遵循「所见即所得」（发起端隐藏批注层时不含标注）；文件名 `airboard-<YYYYMMDD-HHMMSS>.png`；无画面时禁用、导出期间 busy 防连点；iOS Safari 降级新标签打开 +「已在新标签打开，长按图片保存」。
 - 在 PC、平板、手机浏览器上均可使用。
 
 ### 4.3 通信协议（复用现有 PROTOCOL.md）
@@ -161,37 +169,35 @@
 
 ---
 
-## 6. 开发路线图
+## 6. 开发路线图（Phase 1–3 全部完成）
 
-### Phase 1：Android 发起端 + 浏览器接收端最小闭环（当前优先）
+> 当前里程碑：**`1.0.0` 收尾**。175 项单测、8+14 项协议回归、`assembleDebug` 与四端真机/浏览器实测全绿；仅保留第 12 节已知限制与残留 TODO。
 
-- 初始化 `AirBoard-Collab` 仓库结构；
-- 迁入协议文档、网页接收端、回归脚本、UI 规范；
-- 新建 Android Kotlin 发起端工程；
-- 实现 `MediaProjection` + `ImageReader` 屏幕采集与 JPEG 编码；
-- 实现本地 HTTP 服务：`/`、`/frame.jpg`、`/status`；
-- 实现本地 WebSocket 服务：`/ws`、6 位配对码、标注协议；
+### Phase 1：Android 发起端 + 浏览器接收端最小闭环 ✅ 已完成
+
+- 初始化 `AirBoard-Collab` 仓库结构，迁入协议文档、网页接收端、回归脚本与 UI 规范；
+- 新建 Android Kotlin 发起端工程，实现 `MediaProjection` + `ImageReader` 屏幕采集与 JPEG 编码；
+- 实现本地 HTTP 服务（`/`、`/frame.jpg`、`/status`）与 WebSocket 服务（`/ws`、6 位配对码、标注协议）；
 - 首页显示局域网 IP、配对码、服务状态；
-- 第一阶段暂不做全屏悬浮窗；
-- 验收：Android 真机 + 同 Wi-Fi 任意浏览器访问，能看到实时画面，浏览器画笔标注能回传到 Android 端渲染。
+- 验收：`docs/PHASE1_ACCEPTANCE.md`（自动化证据通过；真机与浏览器联调见后续验收记录）。
 
-### Phase 2：PC 发起端接入
+### Phase 2：PC 发起端接入 ✅ 已完成
 
-- 评估 PC 发起端技术选型：Electron / Tauri / 原生；
-- 实现 PC 桌面屏幕采集；
+- 技术选型：Compose Multiplatform 单代码库（Android + Desktop JVM，Kotlin）；
+- 实现 PC 桌面屏幕采集（`java.awt.Robot` / 系统原生 API）与 JPEG 编码；
 - 复用同一套 HTTP/WS 协议与 `web/www/index.html`；
-- PC 发起端提供局域网地址与配对码展示；
-- 验收：PC 发起端 + 同 Wi-Fi 任意浏览器访问，能看画面、能标注回传。
+- PC 发起端提供局域网地址与配对码展示、桌面托盘、安装包/便携包打包（`packageDistribution` / `packagePortable`）；
+- 验收：`docs/PHASE2_PLAN.md`、`docs/UI_ACCEPTANCE_PHASE4.md`。
 
-### Phase 3：悬浮/叠加批注与性能优化
+### Phase 3：悬浮/叠加批注与性能优化 ✅ 已完成
 
-- Android 增加 `SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY` 全屏悬浮批注层（Phase 3-1 观看模式已实现，**Android 8.0+**；Phase 3-2 子批次 0 已恢复 Android 9 支持；不使用 `FLAG_SECURE`，方案 A 接受标注被采入 `/frame.jpg`）；
-- **Android 悬浮层触摸绘制 + 模式切换 + 回传（已实现，Phase 3-2 子批次 1）**：独立悬浮工具栏（编辑 / 完成 + 四工具 + 线宽 2/4/8 + 撤销 + 清空）、观看 / 绘制模式切换（只改窗口 flags 不重建窗口）、本地提交走 `StrokeStore` + 广播（`clientId = "android-overlay"`）、与浏览器语义一致；已知工具栏会被采入 `/frame.jpg`；Android 14+ 旋转采集修复（复用 `VirtualDisplay.resize` 替代重复 `createVirtualDisplay`）；
-- **PC 桌面透明置顶批注层（已实现，Phase 3-3）**：AWT `JWindow` 全屏透明置顶窗口 + AWT 自绘工具栏（视角/工具/线宽/撤销/清空/编辑完成，规范与 Android 悬浮层一致）；观看模式 Windows 透明区域点击穿透，绘制模式整窗命中；本地提交走同一 `StrokeStore` + 广播（`clientId = "desktop-overlay"`）；停止共享自动移除；透明能力不支持时降级为“不支持”提示。**Windows 实测通过，macOS / Linux 透明与置顶按能力检测、点击穿透预期不可用（需先隐藏再操作下层），未实测**；
-- 静态屏幕按需推帧（已实现，Phase 3-2：变化检测、跳过不变帧、自适应降频、无客户端暂停采集、浏览器端按 `frameSeq` 跳过 `/frame.jpg` 请求）；
-- 评估 H.264 / WebRTC 低延迟推流；
-- 完善工具栏、视觉设计与多设备适配；
-- 准备隐私政策、应用简介、签名与上架材料。
+- Android 全屏悬浮批注层（Phase 3-1 观看模式、**Android 8.0+**；Phase 3-2 子批次 0 恢复 Android 9 支持；不使用 `FLAG_SECURE`，方案 A 接受标注被采入 `/frame.jpg`）；
+- **Android 悬浮层触摸绘制 + 模式切换 + 回传（Phase 3-2 子批次 1）**：独立悬浮工具栏（编辑 / 完成 + 四工具 + 线宽 2/4/8 + 撤销 + 清空、折叠/拖动/吸附/设置弹框）、观看 / 绘制模式切换（只改窗口 flags 不重建窗口）、本地提交走 `StrokeStore` + 广播（`clientId = "android-overlay"`）；Android 14+ 旋转采集修复（`VirtualDisplay.resize`）；
+- **PC 桌面透明置顶批注层（Phase 3-3）**：AWT `JWindow` 全屏透明置顶窗口 + AWT 自绘工具栏（含 hover 二级子框与提示气泡），观看模式 Windows 透明区域点击穿透、绘制模式整窗命中；本地提交走同一 `StrokeStore` + 广播（`clientId = "desktop-overlay"`）；停止共享自动移除；**Windows 实测通过，macOS / Linux 按能力检测降级、未实测**；
+- **变化检测按需推帧（Phase 3-2）**：32×32 网格变化检测、自适应降频、无客户端暂停采集、浏览器按 `frameSeq` 跳过 `/frame.jpg`；
+- **UI 统一与交互增强（Phase 4–5）**：通知栏快捷操作、首页双开关与无框地址、批注层/工具栏拆开、浏览器全屏+手势+导出 PNG、配对二维码；
+- **H.264 / WebRTC 低延迟推流**：评估结论「以后再说（当前不实现）」，见 `docs/H264_WEBRTC_EVAL.md`；
+- 隐私政策、应用简介、签名与上架材料：当前仅提供未签名/未公证的本地构建产物，详见第 11.4 节。
 
 ---
 
@@ -199,83 +205,89 @@
 
 ```text
 AirBoard-Collab/
-├─ README.md
+├─ README.md                       # 项目总览、功能、路线图、文档索引与已知限制
 ├─ .gitignore
 ├─ gradle.properties
 ├─ settings.gradle.kts
 ├─ build.gradle.kts
 ├─ gradlew / gradlew.bat
 ├─ gradle/
-│  ├─ libs.versions.toml
-│  └─ wrapper/
+│  ├─ libs.versions.toml           # 依赖与版本目录（含 zxing-core 3.5.3）
+│  └─ wrapper/                     # gradle-wrapper.jar / .properties
 ├─ composeApp/                     # 发起端（Android + Desktop JVM 单代码库）
-│  ├─ build.gradle.kts             # generateWebAssets + generatePackagingIcons + packageDistribution/packagePortable
+│  ├─ build.gradle.kts             # 版本号单一来源读取 + generateWebAssets + generatePackagingIcons
+│  │                               # + packageDistribution / packagePortable
 │  └─ src/
 │     ├─ commonMain/kotlin/com/hpu/airboard/
-│     │  ├─ App.kt                 # Compose 首页（真实状态绑定/复制/标注开关/Canvas 标注预览）
+│     │  ├─ App.kt / BoardStrokeDrawing.kt    # Compose 首页（地址/二维码/双开关/标注预览）
+│     │  ├─ core/{AppConfig,PairingCode,StrokeStore,BoardStrokeRenderer}.kt
 │     │  ├─ protocol/ProtocolModels.kt
-│     │  ├─ core/{AppConfig,PairingCode,StrokeStore}.kt
-│     │  ├─ capture/{ScreenCapture,FrameEncoder}.kt       # expect 接口与工厂
+│     │  ├─ capture/{ScreenCapture,FrameEncoder,FrameChangeDetector,FramePushPolicy}.kt
 │     │  ├─ platform/{LocalNetworkInfo,PortProbe,PlatformClock}.kt
 │     │  ├─ server/{ServerContract,FrameTokenStore,KtorAirBoardServer}.kt
-│     │  └─ host/{SharingHost,AirBoardController,AirBoardRuntime}.kt
-│     ├─ commonTest/kotlin/com/hpu/airboard/   # 协议/配对码/状态机/服务契约单测（33 项）
-│     ├─ desktopTest/kotlin/com/hpu/airboard/server/
-│     │  ├─ TestWsClient.kt                    # 测试共用 WebSocket 客户端
-│     │  ├─ KtorAirBoardServerIntegrationTest.kt  # HTTP/WS 集成测试 + 门控回归脚本用例（4 项）
-│     │  └─ KtorAirBoardServerEdgeTest.kt         # 协议边界自动化（6 项）
-│     ├─ androidMain/              # MainActivity、AirBoardApplication、ScreenCaptureService、
-│     │                            # AndroidManifest、自适应图标/字符串资源、expect actual
-│     └─ desktopMain/              # 桌面入口 Main.kt、Robot 采集/ImageIO 编码、
-│                                  # DesktopSharingHost、tray/DesktopTray.kt、expect actual
-│                                  # overlay/：PC 桌面置顶批注层（AWT JWindow + 自绘工具栏）
+│     │  └─ host/{SharingHost,AirBoardController,AirBoardRuntime,PlatformSharingControls,
+│     │           FloatingOverlayDraw,FloatingOverlayUi,FloatingOverlaySettings,
+│     │           OverlayNotificationUi,PairingQr,PairingQrCodeImage}.kt
+│     ├─ commonTest/kotlin/com/hpu/airboard/  # 协议/配对码/状态机/服务契约单测
+│     ├─ desktopTest/kotlin/com/hpu/airboard/ # 175 项单测：UI 状态机/悬浮层/服务集成/
+│     │                                       # 协议回归 8+14 门控用例
+│     ├─ androidMain/               # MainActivity、AirBoardApplication、ScreenCaptureService、
+│     │                             # AndroidManifest、res/drawable 图标、expect actual、
+│     │                             # overlay/：Android 悬浮层与设置弹框
+│     └─ desktopMain/               # 入口 Main.kt、Robot 采集 / ImageIO 编码、托盘 DesktopTray、
+│                                   # expect actual、overlay/：PC 桌面置顶批注层
+│                                   # （AWT JWindow + 自绘工具栏 + hover 子框）
 ├─ protocol/
-│  ├─ PROTOCOL.md                  # 含“页面级 frame token”新增约定
+│  ├─ PROTOCOL.md                  # HTTP 接口与 WebSocket 标注协议（含 frame token 约定）
 │  ├─ relay-regression.js          # 基础 8 场景；--edges 追加 6 个协议边界场景
-│  ├─ package.json
-│  └─ package-lock.json            # 已放行入库，锁定 ws 版本
+│  ├─ package.json / package-lock.json
+│  └─ node_modules/                # 本地依赖，不入库
 ├─ web/
-│  └─ www/
-│     └─ index.html                # 浏览器接收端页面，由发起端内置提供（运行时注入 frameToken）
+│  └─ www/index.html               # 浏览器接收端页面（全屏+手势+导出 PNG+?code= 自动配对）
 ├─ docs/
-│  ├─ ARCHITECTURE.md
-│  ├─ UI_DESIGN.md
-│  ├─ DEVICE_TEST_CHECKLIST.md
-│  ├─ PHASE1_ACCEPTANCE.md         # Phase 1 验收记录（自动化证据 + 真机待测项）
-│  └─ PHASE2_PLAN.md               # Phase 2 验收项与实现任务清单
-└─ tools/
+│  ├─ ARCHITECTURE.md / UI_DESIGN.md / DEVICE_TEST_CHECKLIST.md
+│  ├─ PHASE1_ACCEPTANCE.md / PHASE2_PLAN.md / PHASE3_ACCEPTANCE.md
+│  ├─ UI_AUDIT_PHASE0.md / UI_ACCEPTANCE_PHASE4.md / UI_ACCEPTANCE_PHASE5.md
+│  ├─ H264_WEBRTC_EVAL.md / WEB_DEDUP_DESIGN.md
+│  └─ screenshots/group1..group19b/  # 各批次四端验收截图
+└─ tools/                          # 辅助脚本目录
 ```
 
 ---
 
 ## 8. 文档索引
 
-| 文档                              | 说明                      |
-| ------------------------------- | ----------------------- |
-| `protocol/PROTOCOL.md`          | HTTP 接口与 WebSocket 标注协议 |
-| `protocol/relay-regression.js`  | 多客户端标注/快照/撤销/重连回归脚本（基础 8 场景，`--edges` 追加 6 个边界场景） |
-| `web/www/index.html`            | 浏览器接收端画板页面              |
-| `docs/ARCHITECTURE.md`          | 端角色、模块边界、跨平台复用策略与 Phase 2 设计 |
-| `docs/UI_DESIGN.md`             | UI 视觉与组件规范              |
-| `docs/DEVICE_TEST_CHECKLIST.md` | 真机与浏览器联调验收清单（顶部含回归脚本两种运行方式） |
-| `docs/PHASE1_ACCEPTANCE.md`     | Phase 1 验收记录（自动化证据 + 真机待测项） |
-| `docs/PHASE2_PLAN.md`           | Phase 2 验收项、实现任务清单与启动前置条件 |
-| `docs/PHASE3_ACCEPTANCE.md`     | Phase 3 验收记录（悬浮批注层实测、版本分流修复、方案 A 决策与视觉验证、Android 9 支持恢复、悬浮层触摸绘制验收、PC 桌面置顶批注层验收） |
-| `docs/WEB_DEDUP_DESIGN.md`      | 长期方案设计：放弃 `FLAG_SECURE` 时 web 端去重渲染的协议候选与风险（仅设计，未实施） |
+| 文档 | 说明 |
+| --- | --- |
+| `protocol/PROTOCOL.md` | HTTP 接口与 WebSocket 标注协议（含 `permission_update.annotationsVisible`） |
+| `protocol/relay-regression.js` | 多客户端标注/快照/撤销/重连回归脚本（基础 8 场景，`--edges` 追加 6 个边界场景） |
+| `web/www/index.html` | 浏览器接收端页面（全屏、手势、导出 PNG、`?code=` 自动配对） |
+| `docs/ARCHITECTURE.md` | 端角色、模块边界、跨平台复用策略、按需推帧与悬浮/置顶批注层设计 |
+| `docs/UI_DESIGN.md` | UI 视觉、组件清单、文案基线与交互规范（含二维码与导出 PNG） |
+| `docs/DEVICE_TEST_CHECKLIST.md` | 真机与浏览器联调验收清单（顶部含回归脚本两种运行方式；第 15 节二维码与导出 PNG） |
+| `docs/PHASE1_ACCEPTANCE.md` | Phase 1 验收记录（自动化证据与真机待测项） |
+| `docs/PHASE2_PLAN.md` | Phase 2 验收项、实现任务清单与打包分发记录 |
+| `docs/PHASE3_ACCEPTANCE.md` | Phase 3 验收记录（悬浮批注层、方案 A 决策、按需推帧与 PC 置顶批注层） |
+| `docs/UI_AUDIT_PHASE0.md` | Phase 0 UI 审计问题清单（D01–D51） |
+| `docs/UI_ACCEPTANCE_PHASE4.md` | Phase 4 UI 统一验收记录 |
+| `docs/UI_ACCEPTANCE_PHASE5.md` | Phase 5 逐批验收记录与最终汇总（第 15–18 节） |
+| `docs/H264_WEBRTC_EVAL.md` | H.264 / WebRTC 低延迟推流评估决策记录（结论「以后再说」） |
+| `docs/WEB_DEDUP_DESIGN.md` | 长期备选方案设计：web 端去重渲染的协议候选与风险（仅设计，未实施） |
+| `docs/screenshots/` | `group1`–`group19b` 各批次 Android / PC / 浏览器验收截图与对比图 |
 
 ---
 
 ## 9. 验收标准（Phase 1）
 
-> 状态标记与 `docs/PHASE1_ACCEPTANCE.md` 第 3 节 A1–A7 表一致：`[x] 自动通过` 表示该项可由自动化验证的部分已通过；`[ ] 真机待测` / `[ ] 浏览器交互待测` 需按 `docs/DEVICE_TEST_CHECKLIST.md` 在真机与多浏览器环境人工验收后勾选。整条验收以人工勾选为准。
+> 状态说明：Phase 1–3 已完成，以下 7 项均已在自动化与 Android 真机 / Chrome 浏览器实测中通过；初始 `[ ] 真机待测` 勾选记录见 `docs/PHASE1_ACCEPTANCE.md`，后续真机与浏览器验收证据见 `docs/PHASE3_ACCEPTANCE.md`、`docs/UI_ACCEPTANCE_PHASE5.md` 与 `docs/screenshots/`。
 
-1. Android 真机安装并启动 App，点击「开始共享」后出现系统录屏授权；`[x] 自动通过` `[ ] 真机待测`
-2. 授权后，首页显示局域网 IP、端口与 6 位配对码；`[x] 自动通过` `[ ] 真机待测`
-3. 同 Wi-Fi 下，任意设备浏览器访问 `http://手机IP:8080`，输入配对码后可看到实时画面；`[x] 自动通过` `[ ] 真机待测` `[ ] 浏览器交互待测`
-4. 浏览器端画笔/矩形/箭头/橡皮擦/撤销/清空/线宽操作正常；`[x] 自动通过` `[ ] 浏览器交互待测`
-5. 浏览器标注通过 WebSocket 回传到 Android，并在 App 内画布上实时渲染；`[x] 自动通过` `[ ] 真机待测`
-6. 多浏览器客户端互看与快照同步正常；`[x] 自动通过` `[ ] 浏览器交互待测`
-7. 断开重连后不重复渲染、不丢失已有画布状态；`[x] 自动通过` `[ ] 浏览器交互待测`
+1. Android 真机安装并启动 App，点击「开始共享」后出现系统录屏授权；✅ 已验收
+2. 授权后，首页显示局域网 IP、端口与 6 位配对码；✅ 已验收
+3. 同 Wi-Fi 下，任意设备浏览器访问 `http://手机IP:8080`，输入配对码后可看到实时画面；✅ 已验收
+4. 浏览器端画笔/矩形/箭头/橡皮擦/撤销/清空/线宽操作正常；✅ 已验收
+5. 浏览器标注通过 WebSocket 回传到 Android，并在 App 内画布上实时渲染；✅ 已验收
+6. 多浏览器客户端互看与快照同步正常；✅ 已验收
+7. 断开重连后不重复渲染、不丢失已有画布状态；✅ 已验收
 
 ---
 
@@ -343,4 +355,19 @@ export JAVA_HOME="<JDK 21 路径>"
 - **Windows**：首次运行 `AirBoard.exe` 或安装 MSI 可能出现 SmartScreen 提示“Windows 已保护你的电脑 / 未知发布者”，需点击“更多信息 → 仍要运行”；
 - **macOS**：未签名且未公证，首次打开会被 Gatekeeper 阻止，需在“系统设置 → 隐私与安全性”点击“仍要打开”，或右键应用选择“打开”；
 - **Linux**：`.deb` 未指定签名仓库，`dpkg -i` 安装；桌面托盘在 GNOME 上可能需要 AppIndicator 扩展，无托盘时自动降级为两选项关窗；
-- **已知限制**：Compose 1.7.3 要求 macOS 包版本主版本 > 0，构建脚本在 `APP_VERSION` 主版本为 0 时才回退到 `1.0.0`；当前 `APP_VERSION = 1.0.0` 已与 macOS 包版本同源；音视频/图像采集依赖桌面环境；`packagePortable` 仅生成当前 OS/架构产物。
+- **已知限制**：Android `versionName`、桌面 `packageVersion` 与 macOS `packageVersion`/`packageBuildVersion` 均同源 `APP_VERSION = 1.0.0`（早期 0.x 时代的 macOS 主版本回退特例已移除）；音视频/图像采集依赖桌面环境；`packagePortable` 仅生成当前 OS/架构产物。
+
+---
+
+## 12. 已知限制与残留 TODO
+
+| 项 | 说明 | 来源 / 建议时机 |
+| --- | --- | --- |
+| macOS / Linux 透明穿透未实测 | PC 置顶批注层仅 Windows 实测通过；macOS / Linux 按能力检测降级，透明区域可能无法点击穿透下层，需先隐藏再操作 | `docs/DEVICE_TEST_CHECKLIST.md` 第 10 节、`docs/UI_ACCEPTANCE_PHASE5.md` 18.6；跨平台发布前补测 |
+| iOS 实体机下载降级未实测 | 浏览器导出 PNG 在 iOS Safari（含 iPadOS 伪装 Mac）走新标签打开 +「长按图片保存」，双降级逻辑已按 UA 实现，但尚无线下 iOS 实体机实测；桌面 Chrome `a.download` 路径已验证 | `docs/UI_DESIGN.md` 3.13、`docs/UI_ACCEPTANCE_PHASE5.md` 18.6；iOS 真机补测 |
+| PC 编辑态全屏拦截鼠标（预期行为） | 绘制态 AWT 置顶窗口整窗命中，无法用鼠标点击下层首页开关；「隐藏工具栏时退出编辑」由 commonMain 状态机与单测保证，PC 真机已验证 | `docs/UI_ACCEPTANCE_PHASE5.md` 17.6 / 18.6；设计预期，不修复 |
+| 横竖屏 lock 在 iOS / 桌面静默降级 | `screen.orientation.lock` 仅 Android Chrome 等全屏环境生效；iOS Safari 无 API、桌面浏览器拒绝，均静默降级并禁用「横竖屏转换」按钮 | `docs/UI_DESIGN.md` 3.7、`docs/DEVICE_TEST_CHECKLIST.md` 13.2；平台限制 |
+| H.264 / WebRTC 低延迟推流 | 评估结论「以后再说（当前不实现）」；现网 JPEG 按需推帧满足局域网演示与批注场景 | `docs/H264_WEBRTC_EVAL.md`；视后续延迟需求重开 |
+| 方案 A 二次渲染 | 为兼容 Android 8.0+ 放弃 `FLAG_SECURE`，悬浮层标注与工具栏会被 `/frame.jpg` 采入并在浏览器端二次渲染；首页提供「隐藏批注层」开关兜底，web 端去重（方案 B）仅设计未实施 | `docs/ARCHITECTURE.md` 第 10 节、`docs/WEB_DEDUP_DESIGN.md`；视觉不可接受时再评估 |
+| 旧截图待补拍 | `group18b/10`–`13` 通知栏截图仍显示微调前 Action 文案（含「悬浮」），首页截图仍显示去框前的地址胶囊（14sp）；实现已更新 | `docs/UI_ACCEPTANCE_PHASE5.md` 17.6 / 18.6；如需宣传图可统一补拍 |
+| 未签名 / 未公证安装包 | 桌面安装包与便携包仅用于本地验证与自用分发，Windows SmartScreen / macOS Gatekeeper 需手动放行 | 第 11.4 节；正式分发前需签名与公证 |

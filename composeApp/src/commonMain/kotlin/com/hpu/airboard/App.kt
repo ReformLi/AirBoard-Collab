@@ -36,8 +36,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -87,6 +89,8 @@ import com.hpu.airboard.host.AirBoardUiState
 import com.hpu.airboard.host.PlatformFloatingOverlayEntry
 import com.hpu.airboard.host.PlatformScreenSelector
 import com.hpu.airboard.host.PlatformSharingHints
+import com.hpu.airboard.host.PairingQrCodeImage
+import com.hpu.airboard.host.pairingQrContent
 import com.hpu.airboard.host.rememberSharingHost
 import com.hpu.airboard.platform.createLocalNetworkInfo
 import com.hpu.airboard.platform.platformName
@@ -395,6 +399,12 @@ private fun StatusCard(
         (uiState.busy && uiState.serverState is ServerState.Running)
     val badge = statusBadgeOf(uiState)
 
+    // 二维码入口仅共享中且配对码就绪时出现；可见性为进程内状态，不持久化（组 19）
+    var qrDialogVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(isRunning) { if (!isRunning) qrDialogVisible = false }
+    val qrAvailable = isRunning && pairingCode != null && shareHost != null
+    val qrContent = pairingQrContent(shareHost ?: "127.0.0.1", sharePort, pairingCode ?: "------")
+
     // 地址行：共享中且有地址 → 显示完整 URL（http://IP:端口/）；启动失败 → “—”；其余 → 本机完整 URL
     val addressValue: String
     val addressCopyable: Boolean
@@ -464,11 +474,23 @@ private fun StatusCard(
             highlighted = isRunning && shareHost != null,
             trailing = if (addressCopyable) {
                 {
-                    CopyChip(
-                        label = "复制",
-                        active = copiedField == FIELD_URL,
-                        onClick = { onCopy(FIELD_URL, addressValue) },
-                    )
+                    // 两个同尺寸芯片并列，行高由 48dp 触摸目标决定：二维码按钮出现/消失不改卡片高度
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (qrAvailable) {
+                            CopyChip(
+                                label = "二维码",
+                                active = qrDialogVisible,
+                                showCheck = false,
+                                onClick = { qrDialogVisible = !qrDialogVisible },
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        CopyChip(
+                            label = "复制",
+                            active = copiedField == FIELD_URL,
+                            onClick = { onCopy(FIELD_URL, addressValue) },
+                        )
+                    }
                 }
             } else {
                 null
@@ -660,6 +682,56 @@ private fun StatusCard(
                 }
             }
         }
+
+        // 二维码弹窗：浮层不参与卡片布局，切换时卡片高度与开始共享按钮位置完全不变
+        if (qrDialogVisible && qrAvailable) {
+            AlertDialog(
+                onDismissRequest = { qrDialogVisible = false },
+                title = {
+                    Text(
+                        text = "扫码配对",
+                        color = AirBoardColors.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White)
+                                .padding(8.dp),
+                        ) {
+                            PairingQrCodeImage(content = qrContent, size = 180.dp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "用同伴手机浏览器扫描二维码，自动进入共享页面",
+                            color = AirBoardColors.TextMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = qrContent,
+                            color = AirBoardColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { qrDialogVisible = false }) {
+                        Text(text = "关闭", color = AirBoardColors.Accent)
+                    }
+                },
+                shape = RoundedCornerShape(20.dp),
+                containerColor = AirBoardColors.Surface,
+                titleContentColor = AirBoardColors.TextPrimary,
+                textContentColor = AirBoardColors.TextMuted,
+            )
+        }
     }
 }
 
@@ -827,6 +899,8 @@ private fun CopyChip(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
+    // 复制成功显示对勾；二维码开关复用同款芯片但不需要对勾（组 19）
+    showCheck: Boolean = true,
 ) {
     val shape = RoundedCornerShape(8.dp)
     // 触摸目标 48×48dp（规范 4 节），视觉仍为紧凑小芯片（内容可自然撑开，不裁切文字）
@@ -857,7 +931,7 @@ private fun CopyChip(
                     modifier = Modifier.size(12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (active) {
+                    if (active && showCheck) {
                         Canvas(modifier = Modifier.size(12.dp)) {
                             val stroke = 1.8.dp.toPx()
                             val w = size.width
