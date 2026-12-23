@@ -645,7 +645,7 @@ X-Frame-Height: 540
 
 - 单文件、零构建、零 CDN/外链；内联 CSS 与 JS。
 - 状态：`connecting / connected / reconnecting / disconnected / auth_failed`；顶栏状态胶囊与遮罩同步显示。
-- 画面：服务端在 `GET /` 页面内联注入 `window.__AIRBOARD_BOOT__.frameToken`；配对成功后以递归 `setTimeout` 轮询 `/frame.jpg?token=<frameToken>`（约 200ms 间隔，不并发重叠请求）；`fetch` + `Blob` 生成对象 URL，加载后回收旧 URL；`503` 显示“等待画面”，`403` 提示刷新页面，网络错误/异常状态退避到约 800ms。
+- 画面：服务端在 `GET /` 页面内联注入 `window.__AIRBOARD_BOOT__.frameToken`；配对成功后以递归 `setTimeout` 轮询 `/status`（基准 125ms，不并发重叠请求；连续 10 次 `frameSeq` 未变化后降频到 500ms，`frameSeq` 变化立即恢复），仅当 `frameSeq` 变化（或首次对齐）时才请求 `/frame.jpg?token=<frameToken>`；`fetch` + `Blob` 生成对象 URL，加载后回收旧 URL；`/status` 非 200、`/frame.jpg` 的 `503`（显示“等待画面”）/`403`（提示刷新页面）/空帧或网络错误/异常状态均退避到约 800ms。
 - 画布：`<canvas>` 绝对定位覆盖在 `<img>` 上，尺寸与画面显示矩形一致；监听 `ResizeObserver` / `window.resize` 重新设置缓冲区并重绘；使用 `requestAnimationFrame` 合并重绘。收到 `permission_update.annotationsVisible=false` 时仅清空画布绘制（保留本地 `strokes` 数据，不删除状态），恢复 `true` 后重绘；隐藏期间 `canDraw()` 为 `false`、顶栏徽标显示“只读观看”。
 - 输入：Pointer Events 同时支持鼠标/触控/手写笔；`touch-action: none`；本地笔画采用乐观渲染；采样最小归一化距离约 `0.0015`。
 - 禁止外部请求：字体使用系统字体栈，图标使用内联 SVG。

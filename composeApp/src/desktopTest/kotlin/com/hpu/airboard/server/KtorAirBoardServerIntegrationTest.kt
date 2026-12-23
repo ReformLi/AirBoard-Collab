@@ -481,6 +481,72 @@ class KtorAirBoardServerIntegrationTest {
     }
 
     // ------------------------------------------------------------------------
+    // 慢客户端：出站队列溢出 → 服务端关闭连接 → 重连以 state_snapshot 自愈
+    // ------------------------------------------------------------------------
+
+    @Test
+    fun slowClientOutgoingQueueOverflowClosesConnectionAndReconnectRestoresSnapshot() = runBlocking {
+        val server = KtorAirBoardServer(
+            networkInfo = createLocalNetworkInfo(),
+            outgoingCapacity = 4,
+        )
+        val started = server.start(ServerConfig(bindHost = "127.0.0.1", preferredPort = randomBasePort(), portAttempts = 20))
+        val session = (started as? ServerStartResult.Started ?: fail("服务启动失败：$started")).session
+        val uri = URI.create("ws://127.0.0.1:${session.port}/ws")
+        val clients = ArrayList<TestWsClient>()
+        try {
+            // A：正常客户端（持续读）；B：慢客户端（首条快照后停止从 socket 读取）
+            val a = TestWsClient(uri).connect().also { clients += it }
+            a.send(helloJson(session.pairingCode, name = "A"))
+            a.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+
+            val b = TestWsClient(uri).connect(paused = true).also { clients += it }
+            b.send(helloJson(session.pairingCode, clientId = "c-itest-slow-0001", name = "B"))
+            waitUntil { server.clientCount.value == 2 }
+            val snapB = b.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+            val clientIdB = Regex(""""clientId":"([^"]+)"""").find(snapB)!!.groupValues[1]
+
+            // A 持续绘制触发广播（每条 draw_relay 含当前笔画全量点），逐步填满 B 的出站队列与发送缓冲
+            val strokeId = "itest-slow-stroke-01"
+            a.send("""{"type":"draw_start","strokeId":"$strokeId","tool":"pen","lineWidth":4,"point":{"x":0.1,"y":0.1}}""")
+            waitUntil { server.strokes.value.strokes.any { it.strokeId == strokeId } }
+
+            var overflowAt = -1
+            for (i in 1..2000) {
+                val x = ((i % 900) + 1) / 1000.0
+                val y = (i % 100) / 100.0
+                a.send("""{"type":"draw_move","strokeId":"$strokeId","point":{"x":$x,"y":$y}}""")
+                if (server.clientCount.value == 1) {
+                    overflowAt = i
+                    break
+                }
+            }
+            assertTrue(
+                overflowAt in 1..2000,
+                "慢客户端出站队列溢出后应被服务端移除（当前 clientCount=${server.clientCount.value}）",
+            )
+            waitUntil(timeoutMs = 5000) { server.clientCount.value == 1 }
+
+            // A 未受影响：仍可正常收到自己的广播回执
+            a.send("""{"type":"clear_all"}""")
+            a.awaitMessage { it.contains("clear_ack") }
+
+            // C 使用 B 的 clientId 重连：应收到 state_snapshot 自愈（含重连后的 clientId 与客户端列表）
+            val c = TestWsClient(uri).connect().also { clients += it }
+            c.send(helloJson(session.pairingCode, clientId = clientIdB, name = "B-重连"))
+            val snapC = c.awaitMessage { it.contains("\"type\":\"state_snapshot\"") }
+            val snapCObj = Json.parseToJsonElement(snapC).jsonObject
+            assertEquals(clientIdB, snapCObj["clientId"]!!.jsonPrimitive.content)
+            val snapClientIds = snapCObj["clients"]!!.jsonArray.map { it.jsonObject["clientId"]!!.jsonPrimitive.content }
+            assertEquals(1, snapClientIds.count { it == clientIdB }, "重连后 clients 中同一 clientId 只能出现一次")
+            assertEquals(2, server.clientCount.value)
+        } finally {
+            clients.forEach { it.abort() }
+            runBlocking { runCatching { server.stop() } }
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // 可选：在真实服务上运行 protocol/relay-regression.js（8 个场景）
     // ------------------------------------------------------------------------
 

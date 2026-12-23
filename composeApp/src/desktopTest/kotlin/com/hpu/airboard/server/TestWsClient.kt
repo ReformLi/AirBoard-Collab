@@ -23,7 +23,13 @@ internal class TestWsClient(private val uri: URI) {
 
     private lateinit var socket: WebSocket
 
-    fun connect(): TestWsClient {
+    /**
+     * 建立连接。
+     *
+     * @param paused 为 true 时模拟慢客户端：首条消息后不再调用 [WebSocket.request]，
+     *   接收需求归零后停止从 socket 读取，让服务端出站队列/发送缓冲逐步积压。
+     */
+    fun connect(paused: Boolean = false): TestWsClient {
         val listener = object : WebSocket.Listener {
             private val buffer = StringBuilder()
 
@@ -33,7 +39,7 @@ internal class TestWsClient(private val uri: URI) {
                     messages.add(buffer.toString())
                     buffer.setLength(0)
                 }
-                webSocket.request(1)
+                if (!paused) webSocket.request(1)
                 return null
             }
 

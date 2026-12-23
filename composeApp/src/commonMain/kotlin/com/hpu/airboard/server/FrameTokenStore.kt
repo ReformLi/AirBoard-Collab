@@ -83,7 +83,7 @@ internal class AuthRateLimiter(
     suspend fun recordFailure(ip: String) {
         mutex.withLock {
             val now = currentEpochMs()
-            pruneLocked(ip, now)
+            pruneAllExpiredLocked(now)
             val queue = failures.getOrPut(ip) { ArrayDeque() }
             queue.addLast(now)
         }
@@ -97,11 +97,26 @@ internal class AuthRateLimiter(
         mutex.withLock { failures.clear() }
     }
 
+    /** 当前仍在跟踪的失败 IP 数量（供测试观测清理效果）。 */
+    internal suspend fun trackedIpCount(): Int = mutex.withLock { failures.size }
+
     private fun pruneLocked(ip: String, now: Long) {
         val queue = failures[ip] ?: return
         while (queue.isNotEmpty() && now - queue.first() > windowMs) {
             queue.removeFirst()
         }
         if (queue.isEmpty()) failures.remove(ip)
+    }
+
+    /** 清理全表：移除所有 IP 队列中已滑出时间窗口的失败时间戳，队列清空的 IP 直接删除条目。 */
+    private fun pruneAllExpiredLocked(now: Long) {
+        val iterator = failures.entries.iterator()
+        while (iterator.hasNext()) {
+            val queue = iterator.next().value
+            while (queue.isNotEmpty() && now - queue.first() > windowMs) {
+                queue.removeFirst()
+            }
+            if (queue.isEmpty()) iterator.remove()
+        }
     }
 }

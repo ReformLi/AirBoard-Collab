@@ -1985,7 +1985,18 @@
 
         // 键盘增强 & 页面生命周期
         window.addEventListener('keydown', onGlobalKeydown);
-        window.addEventListener('pagehide', purgeSocket);
+        window.addEventListener('pagehide', () => {
+          // 离开页面（进入 BFCache 或卸载）时断开连接并停止画面轮询
+          purgeSocket();
+          stopFramePolling();
+        });
+        window.addEventListener('pageshow', (event) => {
+          // 从 BFCache 恢复：连接已被 pagehide 断开且不会触发 onclose，这里按新一次断连重新走退避重连
+          if (!event.persisted || !authenticated || !sessionCode || socket) return;
+          reconnectAttempt = 0;
+          enterReconnecting();
+          scheduleReconnect();
+        });
         document.addEventListener('visibilitychange', () => {
           if (!document.hidden) {
             layoutStage();

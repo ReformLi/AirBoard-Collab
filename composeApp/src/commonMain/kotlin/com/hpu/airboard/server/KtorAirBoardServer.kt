@@ -103,13 +103,17 @@ private const val FRAME_NOT_READY_JSON = """{"error":"FRAME_NOT_READY","message"
  *   permission_update（false 前先强制结束进行中笔画并向全部客户端（含本人）广播 draw_relay end）、error。
  *
  * 并发模型：所有状态变更与广播入队都在 [stateMutex] 内完成，保证各客户端观察到的顺序与
- * 提交顺序一致；每个连接有独立的发送队列与写协程，慢客户端不会阻塞其他连接。
+ * 提交顺序一致；每个连接有独立的发送队列与写协程，慢客户端不会阻塞其他连接。任一入队失败
+ * （慢客户端导致出站队列已满 / 队列已关闭）即判定该连接失效：关闭出站队列并取消其会话协程，
+ * 由 `finally` 清理 `clients`；客户端按既有退避策略重连并通过 `state_snapshot` 自愈。
  */
 class KtorAirBoardServer(
     private val networkInfo: LocalNetworkInfo = createLocalNetworkInfo(),
     private val store: StrokeStore = StrokeStore(),
     /** 握手超时（毫秒）。默认使用协议约定的 [AppConfig.WS_HELLO_TIMEOUT_MS]；仅供测试注入更短时长，不改变协议语义。 */
     private val helloTimeoutMs: Long = AppConfig.WS_HELLO_TIMEOUT_MS,
+    /** 每连接出站队列容量。默认 [Channel.BUFFERED]；仅供测试注入更小容量以覆盖慢客户端场景，不改变协议语义。 */
+    private val outgoingCapacity: Int = Channel.BUFFERED,
 ) : AirBoardServer {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -457,7 +461,27 @@ class KtorAirBoardServer(
         val clientId: String,
         val name: String,
         val outgoing: Channel<Outgoing>,
-    )
+    ) {
+        /** 连接失效回调（由会话协程注入：取消会话 Job 以立即断开连接并触发 finally 清理）。 */
+        var onInvalidated: (() -> Unit)? = null
+
+        /** 尝试入队一条出站消息；队列已满/已关闭时判定连接失效并返回 false（不阻塞、不抛异常）。 */
+        fun trySend(message: Outgoing): Boolean {
+            if (outgoing.trySend(message).isSuccess) return true
+            invalidate()
+            return false
+        }
+
+        /**
+         * 标记连接失效：幂等关闭出站队列（[Channel.close] 仅在首次关闭时返回 true），
+         * 并触发 [onInvalidated] 取消会话。慢客户端的写协程可能已阻塞在发送上，
+         * 不能再依赖 Close 帧；直接取消会话让客户端以断开重连 + `state_snapshot` 自愈。
+         */
+        fun invalidate() {
+            if (!outgoing.close()) return
+            onInvalidated?.invoke()
+        }
+    }
 
     private sealed interface Outgoing {
         data class Text(val json: String) : Outgoing
@@ -465,8 +489,9 @@ class KtorAirBoardServer(
     }
 
     private suspend fun handleWebSocket(ws: DefaultWebSocketServerSession) = coroutineScope {
+        val sessionScope = this
         val remoteHost = runCatching { ws.call.request.local.remoteHost }.getOrDefault("unknown")
-        val outgoing = Channel<Outgoing>(Channel.BUFFERED)
+        val outgoing = Channel<Outgoing>(outgoingCapacity)
         val writerJob = launch {
             try {
                 for (message in outgoing) {
@@ -505,6 +530,10 @@ class KtorAirBoardServer(
                     val name = hello.name?.trim()?.take(AppConfig.MAX_CLIENT_NAME_LENGTH)
                         ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLIENT_NAME
                     val newConnection = ClientConnection(pendingClientId, name, outgoing)
+                    // 出站队列溢出/已关闭时主动取消本会话（断开连接、finally 清理 clients），客户端重连以 state_snapshot 自愈
+                    newConnection.onInvalidated = {
+                        sessionScope.cancel(CancellationException("outgoing queue overflow"))
+                    }
 
                     stateMutex.withLock {
                         val old = clients[pendingClientId]
@@ -532,7 +561,7 @@ class KtorAirBoardServer(
                             clients = clients.values.map { ClientInfo(clientId = it.clientId, name = it.name) },
                             strokes = snapshot.strokes,
                         )
-                        newConnection.outgoing.trySend(Outgoing.Text(encodeMessage(snapshotMessage)))
+                        newConnection.trySend(Outgoing.Text(encodeMessage(snapshotMessage)))
                         if (hiddenAnnotations) {
                             // 批注层隐藏期间新接入/重连的浏览器：快照后立即补发 permission_update，
                             // 使其隐藏 canvas 标注并进入只读；state_snapshot 既有字段语义保持不变。
@@ -541,7 +570,7 @@ class KtorAirBoardServer(
                                 revision = snapshot.revision,
                                 annotationsVisible = annotationsVisible,
                             )
-                            newConnection.outgoing.trySend(Outgoing.Text(encodeMessage(permission)))
+                            newConnection.trySend(Outgoing.Text(encodeMessage(permission)))
                         }
                         _strokes.value = snapshot
                     }
@@ -588,16 +617,20 @@ class KtorAirBoardServer(
             }
         } finally {
             outgoing.close()
-            withContext(NonCancellable) { runCatching { writerJob.join() } }
-            val current = connection
-            if (current != null) {
-                stateMutex.withLock {
-                    if (clients[current.clientId] === current) {
-                        clients.remove(current.clientId)
-                        _clientCount.value = clients.size
+            // 会话可能因慢客户端失效被取消（sessionScope.cancel）：清理必须放在 NonCancellable 中，
+            // 否则 stateMutex.withLock 会因协程已取消而跳过，导致 clients 残留死连接。
+            withContext(NonCancellable) {
+                runCatching { writerJob.join() }
+                val current = connection
+                if (current != null) {
+                    stateMutex.withLock {
+                        if (clients[current.clientId] === current) {
+                            clients.remove(current.clientId)
+                            _clientCount.value = clients.size
+                        }
                     }
+                    runCatching { refreshStatus() }
                 }
-                withContext(NonCancellable) { runCatching { refreshStatus() } }
             }
         }
     }
@@ -810,7 +843,7 @@ class KtorAirBoardServer(
                         clientId = conn.clientId,
                         revision = result.revision,
                     )
-                    conn.outgoing.trySend(Outgoing.Text(encodeMessage(ack)))
+                    conn.trySend(Outgoing.Text(encodeMessage(ack)))
                 }
             }
         }
@@ -937,24 +970,24 @@ class KtorAirBoardServer(
         }
     }
 
-    /** 调用方必须持有 [stateMutex]。 */
+    /** 调用方必须持有 [stateMutex]；入队失败的连接由 [ClientConnection.trySend] 判定失效并关闭。 */
     private fun broadcastLocked(json: String, excludeClientId: String?) {
         val message = Outgoing.Text(json)
         for (conn in clients.values) {
             if (excludeClientId != null && conn.clientId == excludeClientId) continue
-            conn.outgoing.trySend(message)
+            conn.trySend(message)
         }
     }
 
     private fun sendErrorToLocked(conn: ClientConnection, code: ErrorCode, message: String, revision: Long) {
         val error = ErrorMessage(code = code, message = message, revision = revision)
-        conn.outgoing.trySend(Outgoing.Text(encodeMessage(error)))
+        conn.trySend(Outgoing.Text(encodeMessage(error)))
     }
 
     private suspend fun sendErrorTo(conn: ClientConnection, code: ErrorCode, message: String) {
         val revision = store.currentRevision()
         val error = ErrorMessage(code = code, message = message, revision = revision)
-        conn.outgoing.trySend(Outgoing.Text(encodeMessage(error)))
+        conn.trySend(Outgoing.Text(encodeMessage(error)))
     }
 
     // ------------------------------------------------------------------------

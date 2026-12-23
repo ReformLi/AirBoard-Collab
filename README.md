@@ -249,7 +249,7 @@ AirBoard-Collab/
 │  ├─ PHASE1_ACCEPTANCE.md / PHASE2_PLAN.md / PHASE3_ACCEPTANCE.md
 │  ├─ UI_AUDIT_PHASE0.md / UI_ACCEPTANCE_PHASE4.md / UI_ACCEPTANCE_PHASE5.md
 │  ├─ H264_WEBRTC_EVAL.md / WEB_DEDUP_DESIGN.md
-│  └─ screenshots/group1..group19b/  # 各批次四端验收截图
+│  └─ screenshots/group1..group19b/  # 各批次四端验收截图（本地保留，.gitignore 忽略不入库）
 └─ tools/                          # 辅助脚本目录
 ```
 
@@ -273,7 +273,7 @@ AirBoard-Collab/
 | `docs/UI_ACCEPTANCE_PHASE5.md` | Phase 5 逐批验收记录与最终汇总（第 15–18 节） |
 | `docs/H264_WEBRTC_EVAL.md` | H.264 / WebRTC 低延迟推流评估决策记录（结论「以后再说」） |
 | `docs/WEB_DEDUP_DESIGN.md` | 长期备选方案设计：web 端去重渲染的协议候选与风险（仅设计，未实施） |
-| `docs/screenshots/` | `group1`–`group19b` 各批次 Android / PC / 浏览器验收截图与对比图 |
+| `docs/screenshots/` | `group1`–`group19b` 各批次 Android / PC / 浏览器验收截图与对比图（本地保留，`.gitignore` 忽略不入库） |
 
 ---
 

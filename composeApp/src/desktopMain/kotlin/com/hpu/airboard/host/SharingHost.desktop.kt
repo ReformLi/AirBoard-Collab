@@ -20,7 +20,7 @@ sealed interface ScreenChoiceResult {
  *   共享进行中禁止切换（返回 [ScreenChoiceResult.Failure] 且原因为
  *   [DesktopGuidance.SWITCH_SCREEN_WHILE_SHARING]），不静默失败。
  * - DPI：屏幕的 `scaleX`/`scaleY` 来自 `GraphicsConfiguration.defaultTransform`，
- *   采集端按目标屏物理像素取帧，编码仍由 `DesktopFrameEncoder` 约束最长边 ≤ 960。
+ *   采集端按目标屏物理像素取帧，编码仍由 `DesktopFrameEncoder` 约束最长边 ≤ 1280。
  * - 权限/环境引导（仅文案）：
  *   - macOS 采集失败信息附带 [DesktopGuidance.MACOS_SCREEN_RECORDING_HINT]；
  *   - Windows 首次共享成功后由批次 2 的 UI 展示 [DesktopGuidance.WINDOWS_FIREWALL_HINT]；

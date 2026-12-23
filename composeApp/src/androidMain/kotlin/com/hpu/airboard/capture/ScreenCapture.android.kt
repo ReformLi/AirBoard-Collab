@@ -324,7 +324,8 @@ class AndroidScreenCapture private constructor() : ScreenCapture {
             val raw = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
             raw.copyPixelsFromBuffer(buffer)
             val frameBitmap = if (paddedWidth != width) {
-                Bitmap.createBitmap(raw, 0, 0, width, height)
+                // createBitmap 立即拷贝裁剪区域，之后即可回收带 rowPadding 的中间位图，避免双份全屏位图等待 GC
+                Bitmap.createBitmap(raw, 0, 0, width, height).also { raw.recycle() }
             } else {
                 raw
             }

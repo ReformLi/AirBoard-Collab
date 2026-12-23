@@ -47,8 +47,8 @@ sealed interface ServerStartResult {
 /**
  * 本地 HTTP/WS 服务契约。
  *
- * 当前仅提供接口与占位实现 [PlaceholderAirBoardServer]；后续 Ktor 实现（CIO engine）应实现本接口，
- * 并在 UI 组合根中替换占位实现。HTTP 路由与 WS 消息语义见 protocol/PROTOCOL.md。
+ * 正式实现为 [KtorAirBoardServer]（Ktor 3 CIO engine）；[PlaceholderAirBoardServer] 仅为测试用占位实现。
+ * HTTP 路由与 WS 消息语义见 protocol/PROTOCOL.md。
  */
 interface AirBoardServer {
     val state: StateFlow<ServerState>

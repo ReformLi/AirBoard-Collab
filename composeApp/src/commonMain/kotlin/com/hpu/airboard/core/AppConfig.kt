@@ -30,8 +30,6 @@ object AppConfig {
     const val MAX_FRAME_LONG_EDGE: Int = 1280
     /** JPEG 质量（优化后 80，减少压缩痕迹）。 */
     const val JPEG_QUALITY: Int = 80
-    /** 浏览器轮询 /frame.jpg 的基准间隔（毫秒）。 */
-    const val FRAME_POLL_INTERVAL_MS: Long = 200L
 
     // ===== 变化检测与按需推帧（Phase 3-2） =====
     /** 变化检测阈值：差异采样点占比超过该比例才视为画面变化（0.2%，优化后更灵敏）。 */
