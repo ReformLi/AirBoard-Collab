@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
  *   （变体尺寸等于逻辑尺寸 × scale 时优先，否则取面积最大的变体），避免只抓到逻辑像素；
  * - 约 8 fps（120 ms 间隔），只保留最新一帧，旧帧直接丢弃；
  * - 无图形环境（headless）或系统拒绝时返回 [CaptureStartResult.Failure]，不抛异常；
- * - 编码阶段仍由 [DesktopFrameEncoder] 约束最长边不超过 `maxLongEdge`（AppConfig 为 960）。
+ * - 编码阶段仍由 [DesktopFrameEncoder] 约束最长边不超过 `maxLongEdge`（AppConfig 为 1280）。
  */
 class DesktopScreenCapture : ScreenCapture {
 
@@ -94,6 +94,8 @@ class DesktopScreenCapture : ScreenCapture {
                         delay(PAUSED_POLL_INTERVAL_MS)
                         continue
                     }
+                    // 固定周期节拍：扣除抓屏耗时，避免 delay(interval) 叠加处理时间降低采集帧率。
+                    val cycleStartNs = System.nanoTime()
                     try {
                         val image = captureFrame(robot, target)
                         latest = PlatformImage(image)
@@ -104,7 +106,8 @@ class DesktopScreenCapture : ScreenCapture {
                         )
                         break
                     }
-                    delay(minFrameIntervalMs.coerceAtLeast(1L))
+                    val elapsedMs = (System.nanoTime() - cycleStartNs) / 1_000_000L
+                    delay((minFrameIntervalMs - elapsedMs).coerceAtLeast(1L))
                 }
             }
             _state.value = CaptureState.Running

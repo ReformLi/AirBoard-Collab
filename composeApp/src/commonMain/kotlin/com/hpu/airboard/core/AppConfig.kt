@@ -26,24 +26,24 @@ object AppConfig {
     const val PAIRING_WINDOW_MS: Long = 60_000L
 
     // ===== 画面采集与编码 =====
-    /** 最长边上限（像素），横竖屏均按最长边等比缩放。 */
-    const val MAX_FRAME_LONG_EDGE: Int = 960
-    /** JPEG 质量，README 约定 60–70。 */
-    const val JPEG_QUALITY: Int = 65
+    /** 最长边上限（像素），横竖屏均按最长边等比缩放（优化后 1280，改善放大清晰度）。 */
+    const val MAX_FRAME_LONG_EDGE: Int = 1280
+    /** JPEG 质量（优化后 80，减少压缩痕迹）。 */
+    const val JPEG_QUALITY: Int = 80
     /** 浏览器轮询 /frame.jpg 的基准间隔（毫秒）。 */
     const val FRAME_POLL_INTERVAL_MS: Long = 200L
 
     // ===== 变化检测与按需推帧（Phase 3-2） =====
-    /** 变化检测阈值：差异采样点占比超过该比例才视为画面变化（0.5%）。 */
-    const val FRAME_CHANGE_THRESHOLD_RATIO: Double = 0.005
+    /** 变化检测阈值：差异采样点占比超过该比例才视为画面变化（0.2%，优化后更灵敏）。 */
+    const val FRAME_CHANGE_THRESHOLD_RATIO: Double = 0.002
     /** 变化检测采样网格边长：32 → 32×32 = 1024 个采样点（避免逐像素对比）。 */
     const val FRAME_CHANGE_SAMPLE_GRID: Int = 32
     /** 无客户端且无 HTTP 请求持续该毫秒数后暂停采集与编码（15 秒）。 */
     const val IDLE_PAUSE_TIMEOUT_MS: Long = 15_000L
     /** 连续多少次采样对比无变化后降低采集频率（10 次）。 */
     const val ADAPTIVE_IDLE_AFTER_N_UNCHANGED: Int = 10
-    /** 降频后的采集帧率（2 fps → 500ms 间隔）。 */
-    const val ADAPTIVE_LOW_FPS: Int = 2
+    /** 降频后的采集间隔（毫秒）：1fps（原 500ms / 2fps 进一步降低静态开销）。 */
+    const val ADAPTIVE_IDLE_INTERVAL_MS: Long = 1000L
     /** 检测到变化后保持高频采集的时间窗口（5 秒）。 */
     const val ADAPTIVE_RECOVER_MS: Long = 5_000L
 

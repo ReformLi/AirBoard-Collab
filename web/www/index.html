@@ -1509,7 +1509,9 @@
       // ===================================================================
       const CONFIG = Object.freeze({
         protocolVersion: 1,
-        statusPollIntervalMs: 500,
+        statusPollIntervalMs: 125,
+        statusPollIdleIntervalMs: 500,
+        statusPollIdleAfterN: 10,
         slowPollMs: 800,
         helloTimeoutMs: 5000,
         maxMessageBytes: 64 * 1024,
@@ -3414,6 +3416,8 @@
         const token = ++pollToken;
         // 上次成功显示（或确认）的 frameSeq；null 表示尚未对齐，首轮必须拉取画面
         let lastSeq = null;
+        // 连续“frameSeq 未变化”的 /status 次数：达到 statusPollIdleAfterN 后轮询从 125ms 降到 500ms，变化时立即恢复
+        let unchangedStatusPolls = 0;
 
         const tick = async () => {
           if (token !== pollToken) return;
@@ -3427,6 +3431,7 @@
             if (statusResponse.status !== 200) {
               setFrameNotice(statusResponse.status === 503 ? '发起端尚未输出画面' : '画面暂不可用，正在重试…');
               markFrameUnavailable();
+              unchangedStatusPolls = 0;
               delay = CONFIG.slowPollMs;
             } else {
               const status = await statusResponse.json();
@@ -3435,8 +3440,11 @@
               const frameAvailable = !!(status && status.frameAvailable === true);
 
               if (frameAvailable && lastSeq !== null && seq === lastSeq && frameReady) {
-                // 画面未变化：跳过 /frame.jpg 请求
-                delay = CONFIG.statusPollIntervalMs;
+                // 画面未变化：跳过 /frame.jpg 请求；连续 N 次未变化后轮询降频到 500ms（与服务端采集降频对称）
+                unchangedStatusPolls += 1;
+                delay = unchangedStatusPolls >= CONFIG.statusPollIdleAfterN
+                  ? CONFIG.statusPollIdleIntervalMs
+                  : CONFIG.statusPollIntervalMs;
               } else {
                 const frameUrl = FRAME_TOKEN
                   ? '/frame.jpg?token=' + encodeURIComponent(FRAME_TOKEN)
@@ -3450,24 +3458,30 @@
                   if (blob.size === 0) {
                     setFrameNotice('画面数据为空，正在重试…');
                     markFrameUnavailable();
+                    unchangedStatusPolls = 0;
                     delay = CONFIG.slowPollMs;
                   } else {
                     const headerSeq = Number(response.headers.get('X-Frame-Seq'));
                     lastSeq = (Number.isFinite(headerSeq) && headerSeq > 0) ? headerSeq : seq;
                     applyFrameBlob(blob);
+                    // frameSeq 变化（新帧到达）：立即恢复 125ms 高频轮询并重置计数
+                    unchangedStatusPolls = 0;
                     delay = CONFIG.statusPollIntervalMs;
                   }
                 } else if (response.status === 503) {
                   setFrameNotice('发起端尚未输出画面');
                   markFrameUnavailable();
+                  unchangedStatusPolls = 0;
                   delay = CONFIG.slowPollMs;
                 } else if (response.status === 403) {
                   setFrameNotice('画面已失效，请刷新页面后重新配对…');
                   markFrameUnavailable();
+                  unchangedStatusPolls = 0;
                   delay = CONFIG.slowPollMs;
                 } else {
                   setFrameNotice('画面暂不可用，正在重试…');
                   markFrameUnavailable();
+                  unchangedStatusPolls = 0;
                   delay = CONFIG.slowPollMs;
                 }
               }
@@ -3476,6 +3490,7 @@
             if (token !== pollToken) return;
             setFrameNotice('发起端已连接，等待画面…');
             markFrameUnavailable();
+            unchangedStatusPolls = 0;
             delay = CONFIG.slowPollMs;
           }
 

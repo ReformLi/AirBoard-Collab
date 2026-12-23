@@ -51,14 +51,14 @@
 接收端（任意设备浏览器）
   ├─ 访问 http://发起端IP:8080
   ├─ 输入 6 位配对码
-  ├─ 每 500ms 轮询 /status 对比 frameSeq，仅变化时按需拉取 /frame.jpg 显示画面
+  ├─ 轮询 /status 对比 frameSeq（动态 125ms / 静态 500ms 自适应），仅变化时按需拉取 /frame.jpg 显示画面
   └─ Canvas 画板绘制标注 → WebSocket 回传 → 发起端实时渲染
 ```
 
 ### 3.2 传输策略
 
 - **第一阶段**：HTTP 轮询 JPEG（`/frame.jpg`）显示画面，WebSocket 承载标注信令；
-- **第二阶段（已实现，Phase 3-2）**：静态屏幕按需推帧 —— 采集端 32×32 网格采样变化检测（仅变化才编码并递增 `frameSeq`）、连续无变化后自适应降频（约 8fps → 2fps，变化后 5 秒恢复窗口）、无 WS 客户端且 15 秒内无 `/status`/`/frame.jpg` 请求时暂停采集与编码（保留最后一帧）、浏览器每 500ms 轮询 `/status` 对比 `frameSeq` 仅在变化时拉取 `/frame.jpg`；详见 `docs/ARCHITECTURE.md` 第 11 节；
+- **第二阶段（已实现，Phase 3-2）**：静态屏幕按需推帧 —— 采集端 32×32 网格采样变化检测（阈值 0.2%，仅变化才编码并递增 `frameSeq`）、连续 10 次无变化后自适应降频（约 8fps → 1fps / 1000ms，变化后立即恢复并保持 5 秒恢复窗口）、无 WS 客户端且 15 秒内无 `/status`/`/frame.jpg` 请求时暂停采集与编码（保留最后一帧，新 HTTP/WS 请求立即唤醒）、浏览器轮询自适应（动态 125ms、连续 10 次 `frameSeq` 未变化后降为 500ms，变化立即恢复）且仅在变化时拉取 `/frame.jpg`；采集与管线采用固定周期节拍（扣除处理耗时）；详见 `docs/ARCHITECTURE.md` 第 11 节；
 - **后续**：H.264 / WebRTC 低延迟推流评估结论为「以后再说（当前不实现）」，不得破坏现有 JSON 标注协议；决策记录见 `docs/H264_WEBRTC_EVAL.md`。
 
 ### 3.3 跨平台复用策略
@@ -90,7 +90,7 @@
 - **画面采集与编码**
   - Android：`MediaProjection` + `VirtualDisplay` + `ImageReader(RGBA_8888)`；
   - PC：桌面屏幕采集 API；
-  - 限制最长边约 960px，JPEG 质量约 60–70；
+  - 限制最长边 1280px，JPEG 质量 80；
   - 只保留最新帧，不积压旧帧。
 - **后台/保活**
   - Android：前台服务 + Android 14+ `foregroundServiceType="mediaProjection"`；
@@ -110,7 +110,7 @@
 
 - **系统要求**：支持 HTML5 Canvas、WebSocket 的现代浏览器（Chrome / Edge / Firefox / Safari）；Android Chrome 全屏支持 `screen.orientation.lock`，iOS Safari 与桌面静默降级；软件要求见 4.1 Android 8.0+（`minSdk 26`）。
 - 访问 `http://发起端IP:8080`，输入 6 位配对码完成认证；或扫描发起端二维码打开 `?code=<6位配对码>` **自动配对**（`history.replaceState` 清参；失败显示遮罩与错误提示；已认证时忽略 `?code=`）；
-- 显示实时画面（每 500ms 轮询 `/status`，仅 `frameSeq` 变化时拉取 `/frame.jpg`）；
+- 显示实时画面（轮询 `/status`：动态 125ms / 静态 500ms 自适应，仅 `frameSeq` 变化时拉取 `/frame.jpg`）；
 - 上层叠加透明 `<canvas>` 画板；
 - 工具栏支持：画笔、矩形、箭头、橡皮擦、撤销、清空、线宽、6 色调色板；
 - 通过 WebSocket 发送/接收标注信令；显示连接状态、自动重连；支持鼠标与触摸操作；

@@ -208,8 +208,8 @@
 
 | 检查项 | 目标/预期 | 验证方法 | 结果 |
 | --- | --- | --- | --- |
-| 采集分辨率 | JPEG 最长边 ≤ 960px，保持原宽高比；横竖屏切换后仍满足 | 查看 `/status` 的 `frameWidth/frameHeight` 或响应头 | ☐ |
-| JPEG 体积 | 普通桌面画面约 30–150 KB/帧（质量 60–70 视内容浮动） | DevTools Network `/frame.jpg` 大小 | ☐ |
+| 采集分辨率 | JPEG 最长边 ≤ 1280px，保持原宽高比；横竖屏切换后仍满足 | 查看 `/status` 的 `frameWidth/frameHeight` 或响应头 | ☐ |
+| JPEG 体积 | 普通桌面画面约 30–200 KB/帧（质量 80 视内容浮动） | DevTools Network `/frame.jpg` 大小 | ☐ |
 | 画面延迟 | 局域网内画面变化到浏览器可见 ≤ 约 1s（5fps 轮询 + 编码） | 秒表/录屏对比发起端与浏览器 | ☐ |
 | 帧率稳定 | 浏览器侧约 4–5 帧/秒，无请求重叠堆积（同一时刻最多 1 个 `/frame.jpg` 请求） | DevTools Network 瀑布流 | ☐ |
 | 只保留最新帧 | 编码/网络慢时延迟不随时间累积（不出现越看越滞后） | 节流网络或降低设备性能观察 | ☐ |
@@ -381,10 +381,10 @@ curl -s -o frame.jpg -w "%{http_code} %{size_download}\n" http://192.168.1.23:80
 
 - [ ] **静态画面变化检测**：开始共享后让屏幕静止（不要操作），每 300ms 轮询一次 `/status`（该请求会保持采集活跃）：首帧后 `frameSeq` 应保持冻结（不再随采集循环增长）；`/frame.jpg` 仍返回 200 且为最后一帧。可对照：未启用变化检测时 `frameSeq` 约每 120ms 增长。
 - [ ] **画面变化即时更新**：在静态稳定后滑动/切换屏幕内容 → 数百毫秒内 `frameSeq` 递增（可能因动画连续递增数次），画面停止变化后再次冻结；`/frame.jpg` 返回新画面；浏览器端画面同步更新。
-- [ ] **自适应降频**：静态画面下连续 10 次采样对比无变化后进入 2fps 低频档（采集端每 500ms 才接受一帧）；再次操作屏幕后恢复高频（约 8fps）并保持 5 秒。可通过 `adb shell dumpsys cpuinfo | grep com.hpu.airboard` 或 `/proc/<pid>/stat` 对比静态/动态 CPU 占用（应显著下降）。
+- [ ] **自适应降频**：静态画面下连续 10 次采样对比无变化后进入 1fps 低频档（采集端每 1000ms 才接受一帧）；再次操作屏幕后恢复高频（约 8fps）并保持 5 秒。可通过 `adb shell dumpsys cpuinfo | grep com.hpu.airboard` 或 `/proc/<pid>/stat` 对比静态/动态 CPU 占用（应显著下降）。
 - [ ] **无客户端暂停**：开始共享后不打开浏览器、不访问 `/status` 与 `/frame.jpg`，等待 15 秒以上（建议 16–17 秒）；期间在屏幕上滑动制造变化，随后发起**第一次** `GET /status` → 返回的 `frameSeq` 应仍为暂停前的值（暂停期间未采集），`frameAvailable=true`；随后 1 秒内再查询 `/status` 应看到 `frameSeq` 递增（该 HTTP 请求触发恢复）。`/frame.jpg` 在暂停期间仍返回最后一帧（200，非 503），`/status` 仍为 200。
 - [ ] **WS 客户端保持活跃**：保持一个已配对 WebSocket 连接（`clients >= 1`），17 秒内不发任何 HTTP 请求；期间滑动屏幕，随后首次 `GET /status` → `frameSeq` 应已递增（WS 客户端连接本身阻止了无客户端暂停）；断开 WS 且 15 秒无 HTTP 后再次进入暂停。
-- [ ] **浏览器跳过 `/frame.jpg`**：打开浏览器 DevTools → Network，配对进入画面后保持 Android 端屏幕静止 4 秒：`/status` 应约每 500ms 一次（约 8 次），`/frame.jpg` 应为 0 次（或仅首帧 1 次）；随后在 Android 端滑动屏幕 → 出现新的 `/frame.jpg` 请求，浏览器画面更新。
+- [ ] **浏览器跳过 `/frame.jpg`**：打开浏览器 DevTools → Network，配对进入画面后保持 Android 端屏幕静止 4 秒：`/status` 在连续 10 次 `frameSeq` 未变化后应降为约每 500ms 一次（静态稳态约 2 次/秒），`/frame.jpg` 应为 0 次（或仅首帧 1 次）；随后在 Android 端滑动屏幕 → 轮询立即恢复约 125ms（动态约 8 次/秒）并出现新的 `/frame.jpg` 请求，浏览器画面更新。
 - [ ] **异常与退避不回归**：共享尚未产出首帧时 `/frame.jpg` 仍返回 503 且页面显示“等待画面…”并按 800ms 退避；令牌失效仍为 403 且页面提示刷新；网络异常仍显示等待提示，不把错误 JSON 当图片显示。
 - [ ] **无回归与稳定性**：`AIRBOARD_RUN_REGRESSION=1` 基础 8 项 + `--edges` 14 项仍通过；单测 142 项全通过；`logcat` 无 `FATAL EXCEPTION`；旋转/重连后首轮必拉取新画面，标注回传与 App 内画布正常。
 

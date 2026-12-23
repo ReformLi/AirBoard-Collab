@@ -37,7 +37,7 @@ data class EncodedJpeg(
  *
  * 实现要求：
  * - 保持宽高比，把图像最长边缩放到不超过 [maxLongEdge]（不放大）；
- * - 使用 JPEG 压缩，质量参数 [quality] 取 60–70（默认 65）；
+ * - 使用 JPEG 压缩，质量参数 [quality] 默认取 [AppConfig.JPEG_QUALITY]（优化后 80）；
  * - 返回 [EncodedJpeg]；输入为空/无法编码时返回 null；参数非法抛出 [IllegalArgumentException]。
  */
 interface FrameEncoder {

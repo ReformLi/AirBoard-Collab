@@ -363,7 +363,9 @@ class AirBoardController(
             while (isActive) {
                 if (server.state.value !is ServerState.Running) break
 
-                val now = currentEpochMs()
+                // 固定周期节拍：末尾等待扣除本轮检测/编码耗时，避免 delay(interval) 叠加处理时间导致实际帧率低于目标。
+                val cycleStartMs = currentEpochMs()
+                val now = cycleStartMs
                 val wasPaused = idleGate.paused
                 val paused = idleGate.update(
                     nowMs = now,
@@ -420,7 +422,8 @@ class AirBoardController(
                         }
                     }
                 }
-                delay(pacer.intervalMs())
+                val elapsedMs = currentEpochMs() - cycleStartMs
+                delay((pacer.intervalMs() - elapsedMs).coerceAtLeast(0L))
             }
         }
     }

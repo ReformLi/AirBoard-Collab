@@ -28,7 +28,7 @@ expect fun createFrameChangeDetector(): FrameChangeDetector
  * 网格采样变化检测核心（commonMain 纯逻辑，Android / Desktop 共用，desktopTest 直接覆盖）。
  *
  * 采样点数 = [sampleGrid]²；差异采样点占比严格大于 [thresholdRatio] 时返回 true。
- * 对 32×32 = 1024 个采样点、阈值 0.5%：差异点 ≤ 5 个无变化，≥ 6 个判定为变化。
+ * 对 32×32 = 1024 个采样点、阈值 0.2%：差异点 ≤ 2 个无变化，≥ 3 个判定为变化。
  */
 class GridFrameChangeDetector(
     val sampleGrid: Int = AppConfig.FRAME_CHANGE_SAMPLE_GRID,

@@ -5,7 +5,7 @@ import com.hpu.airboard.core.AppConfig
 /**
  * 按需推帧的自适应频率状态机（commonMain 纯逻辑，desktopTest 直接覆盖）。
  *
- * - 连续 [AppConfig.ADAPTIVE_IDLE_AFTER_N_UNCHANGED] 次无变化后降频到 [AppConfig.ADAPTIVE_LOW_FPS]；
+ * - 连续 [AppConfig.ADAPTIVE_IDLE_AFTER_N_UNCHANGED] 次无变化后降频到 [AppConfig.ADAPTIVE_IDLE_INTERVAL_MS]（1fps）；
  * - 检测到变化立即恢复高频，并在随后 [AppConfig.ADAPTIVE_RECOVER_MS] 内保持高频
  *   （即使又连续无变化，也等恢复窗口结束后才允许再次降频）；
  * - [intervalMs] 同时用于采集端最小帧间隔与帧管线轮询间隔。
@@ -67,8 +67,8 @@ class AdaptiveFramePacer(
         /** 高频档：约 8fps，与既有帧管线轮询间隔一致。 */
         const val HIGH_FREQ_INTERVAL_MS: Long = 120L
 
-        /** 低频档：[AppConfig.ADAPTIVE_LOW_FPS] fps（2fps → 500ms）。 */
-        val LOW_FREQ_INTERVAL_MS: Long = 1000L / AppConfig.ADAPTIVE_LOW_FPS
+        /** 低频档：静止 1fps（[AppConfig.ADAPTIVE_IDLE_INTERVAL_MS] = 1000ms）。 */
+        val LOW_FREQ_INTERVAL_MS: Long = AppConfig.ADAPTIVE_IDLE_INTERVAL_MS
     }
 }
 

@@ -151,10 +151,10 @@ class KtorAirBoardServerIntegrationTest {
             assertTrue(bodyText(pending1).contains("FRAME_NOT_READY"))
             assertEquals(503, get(port, "/frame.jpg?token=$token2").statusCode())
 
-            // 写入一帧（1920x1080 → 最长边 960 缩放为 960x540）
+            // 写入一帧（1920x1080 → 最长边 1280 缩放为 1280x720）
             val jpeg = createJpegBytes(1920, 1080)
-            assertEquals(960, jpeg.width)
-            assertEquals(540, jpeg.height)
+            assertEquals(1280, jpeg.width)
+            assertEquals(720, jpeg.height)
             assertTrue(jpeg.bytes.size > 4)
             assertEquals(0xFF.toByte(), jpeg.bytes[0])
             assertEquals(0xD8.toByte(), jpeg.bytes[1])
@@ -168,8 +168,8 @@ class KtorAirBoardServerIntegrationTest {
                 assertEquals("image/jpeg", frameResp.headers().firstValue("Content-Type").orElse(""))
                 assertTrue(frameResp.body().contentEquals(jpeg.bytes))
                 assertEquals("1", frameResp.headers().firstValue("X-Frame-Seq").orElse(""))
-                assertEquals("960", frameResp.headers().firstValue("X-Frame-Width").orElse(""))
-                assertEquals("540", frameResp.headers().firstValue("X-Frame-Height").orElse(""))
+                assertEquals("1280", frameResp.headers().firstValue("X-Frame-Width").orElse(""))
+                assertEquals("720", frameResp.headers().firstValue("X-Frame-Height").orElse(""))
             }
 
             // 写新帧后 /status 反映帧信息，帧序号单调递增

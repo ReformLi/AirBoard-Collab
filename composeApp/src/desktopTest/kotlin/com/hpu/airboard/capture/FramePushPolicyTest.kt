@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * 按需推帧状态机测试（Phase 3-2，纯逻辑）：
- * 1. 自适应频率：连续 10 次无变化降频（120ms → 500ms），检测到变化立即恢复高频并清零计数；
+ * 1. 自适应频率：连续 10 次无变化降频（120ms → 1000ms，1fps），检测到变化立即恢复高频并清零计数；
  * 2. 恢复窗口：变化后 5 秒内即使连续无变化也保持高频，窗口结束后才允许降频；
  * 3. 无客户端暂停：15 秒无 WS 客户端且无 HTTP 请求后暂停；客户端连接或 HTTP 请求到来立即恢复。
  */
@@ -17,7 +17,7 @@ class FramePushPolicyTest {
     fun adaptivePacerLowersAfterNUnchangedAndRecoversOnChange() {
         val pacer = AdaptiveFramePacer()
         assertEquals(120L, pacer.intervalMs(), "初始为高频 120ms（约 8fps）")
-        assertEquals(500L, AdaptiveFramePacer.LOW_FREQ_INTERVAL_MS, "2fps 对应 500ms")
+        assertEquals(1000L, AdaptiveFramePacer.LOW_FREQ_INTERVAL_MS, "1fps 对应 1000ms")
 
         for (i in 1..9) {
             pacer.onFrameCompared(nowMs = i * 100L, changed = false)
@@ -27,7 +27,7 @@ class FramePushPolicyTest {
         pacer.onFrameCompared(nowMs = 10_000L, changed = false)
         assertTrue(pacer.lowFrequency, "连续第 10 次无变化应降频")
         assertEquals(10, pacer.unchangedCount)
-        assertEquals(500L, pacer.intervalMs(), "降频后间隔 500ms")
+        assertEquals(1000L, pacer.intervalMs(), "降频后间隔 1000ms")
 
         pacer.onFrameCompared(nowMs = 10_100L, changed = true)
         assertFalse(pacer.lowFrequency, "检测到变化应立即恢复高频")
@@ -52,7 +52,7 @@ class FramePushPolicyTest {
         // 恢复窗口结束（now >= highFrequencyUntilMs）后再次无变化才允许降频
         pacer.onFrameCompared(nowMs = 6_000L, changed = false)
         assertTrue(pacer.lowFrequency)
-        assertEquals(500L, pacer.intervalMs())
+        assertEquals(1000L, pacer.intervalMs())
 
         // reset 回到初始高频状态（暂停恢复 / 重新开始共享）
         pacer.reset()

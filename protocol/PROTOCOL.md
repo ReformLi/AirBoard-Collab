@@ -55,7 +55,7 @@
 | --- | --- | --- | --- | --- |
 | `GET` | `/` | `200 text/html; charset=utf-8` | — | 内置浏览器接收端页面，与 `/index.html` 返回同一内容；每次请求签发一个页面级 `frameToken` 并内联注入页面。 |
 | `GET` | `/index.html` | `200 text/html; charset=utf-8` | — | 同上；文件源为仓库 `web/www/index.html`，打包后内置于发起端。 |
-| `GET` | `/frame.jpg?token=<frameToken>` | `200 image/jpeg` | `403 application/json`：缺少或失效的页面令牌；`503 application/json`：尚无可用帧（AKA 未开始共享、首帧未生成或采集已暂停） | 返回最新一帧 JPEG（最长边 ≤ 960，质量 60–70）。响应头附加 `X-Frame-Seq`、`X-Frame-Width`、`X-Frame-Height`。**语义不变**：无新帧时不返回 `304`/`ETag`，仍返回缓存中的最新一帧。 |
+| `GET` | `/frame.jpg?token=<frameToken>` | `200 image/jpeg` | `403 application/json`：缺少或失效的页面令牌；`503 application/json`：尚无可用帧（AKA 未开始共享、首帧未生成或采集已暂停） | 返回最新一帧 JPEG（最长边 ≤ 1280，质量约 80）。响应头附加 `X-Frame-Seq`、`X-Frame-Width`、`X-Frame-Height`。**语义不变**：无新帧时不返回 `304`/`ETag`，仍返回缓存中的最新一帧。 |
 | `GET` | `/status` | `200 application/json` | — | 运行状态 JSON。**不得包含配对码、画面内容或标注内容。** |
 | `GET` | `/ws`（`Upgrade: websocket`） | `101 Switching Protocols` | 非 WebSocket 请求：`426 Upgrade Required` | 标注与协作信令通道，见第 3 节。 |
 | 其他 | 任意未知路径 | — | `404 application/json` `{"error":"NOT_FOUND"}` | 不做 SPA 回退。 |
@@ -96,7 +96,7 @@ X-Frame-Height: 540
 
 > 浏览器对 `403`、`503` 与网络错误均不得把错误 JSON 当作图片显示；应保留占位/上一帧并降低轮询频率。`403` 时提示“画面令牌已失效，请刷新页面后重新配对”。令牌机制用于防止局域网内未加载页面的第三方直连抓帧，不等同于强身份认证；配对码仍然保护交互与标注入口。
 
-> **Phase 3-2 语义澄清（不改变协议结构与 `protocolVersion=1`）**：发起端采集端启用变化检测后，`frameSeq` 仅在画面发生显著变化并写入新帧时递增；画面无变化时帧缓存不更新、`frameSeq` 不变，`/frame.jpg` 仍返回缓存中的最新一帧（不返回 `304`、不新增 `ETag`）。浏览器通过轮询 `/status` 对比 `frameSeq`，未变化时跳过 `/frame.jpg` 请求（每 500ms 轮询一次 `/status`）。`/status` 与 `/frame.jpg` 的 HTTP 请求会刷新发起端的“最近 HTTP 活动时间”，与 WS 客户端数一起用于无客户端暂停/恢复判定；这不改变接口的响应内容与失败语义。
+> **Phase 3-2 语义澄清（不改变协议结构与 `protocolVersion=1`）**：发起端采集端启用变化检测后，`frameSeq` 仅在画面发生显著变化并写入新帧时递增；画面无变化时帧缓存不更新、`frameSeq` 不变，`/frame.jpg` 仍返回缓存中的最新一帧（不返回 `304`、不新增 `ETag`）。浏览器通过轮询 `/status` 对比 `frameSeq`，未变化时跳过 `/frame.jpg` 请求（轮询间隔自适应：动态 125ms，连续 10 次未变化后降为 500ms，变化后立即恢复 125ms）。`/status` 与 `/frame.jpg` 的 HTTP 请求会刷新发起端的“最近 HTTP 活动时间”，与 WS 客户端数一起用于无客户端暂停/恢复判定；这不改变接口的响应内容与失败语义。
 
 ### 2.2 `GET /status` 示例
 

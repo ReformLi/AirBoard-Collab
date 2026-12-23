@@ -91,7 +91,7 @@ composeApp/src/
 | --- | --- | --- | --- | --- |
 | 屏幕采集 | `interface ScreenCapture`（`state: StateFlow<CaptureState>`、`suspend start()`、`suspend stop()`、`latestFrame()`）+ `expect fun createScreenCapture(): ScreenCapture` | `AndroidScreenCapture`：MediaProjection + VirtualDisplay + ImageReader(RGBA_8888)，由前台服务 `ScreenCaptureService` 持有；含系统停止回调与尺寸变化重建 | `DesktopScreenCapture`：AWT `Robot` 定时抓取主屏（headless 返回 Failure） | **已实现** |
 | 平台图像 | `expect class PlatformImage` | 包装 `android.graphics.Bitmap` | 包装 `java.awt.image.BufferedImage` | **已实现** |
-| JPEG 编码 | `interface FrameEncoder { fun encodeJpeg(image, quality = 65, maxLongEdge = 960): EncodedJpeg? }` + `expect fun createFrameEncoder(): FrameEncoder` | `AndroidFrameEncoder`：最长边 ≤ 960 等比缩放 + `Bitmap.compress(JPEG, quality)` | `DesktopFrameEncoder`：`Graphics2D` 双线性缩放 + `ImageIO` JPEG 写入（显式质量） | **已实现** |
+| JPEG 编码 | `interface FrameEncoder { fun encodeJpeg(image, quality = 80, maxLongEdge = 1280): EncodedJpeg? }` + `expect fun createFrameEncoder(): FrameEncoder` | `AndroidFrameEncoder`：最长边 ≤ 1280 等比缩放 + `Bitmap.compress(JPEG, quality)` | `DesktopFrameEncoder`：`Graphics2D` 双线性缩放 + `ImageIO` JPEG 写入（显式质量） | **已实现** |
 | 变化检测 | `interface FrameChangeDetector { fun hasSignificantChange(previous: PlatformImage, current: PlatformImage): Boolean }` + `expect fun createFrameChangeDetector()`（`capture/FrameChangeDetector.kt`）；网格采样纯逻辑 `GridFrameChangeDetector`（commonMain） | `AndroidFrameChangeDetector`：`Bitmap.getPixel` 32×32 网格采样 | `DesktopFrameChangeDetector`：`BufferedImage.getRGB` 32×32 网格采样 | **已实现（Phase 3-2）** |
 | 网络端口探测 | `expect fun probeTcpPortAvailable(host, port)` / `probeTcpConnect(host, port, timeoutMs)`（`platform/PortProbe.kt`） | `ServerSocket.bind` 预探测 + `Socket.connect` 确认监听 | 同构 JVM 实现 | **已实现** |
 | 共享宿主 | `interface SharingHost` + `@Composable expect fun rememberSharingHost()`（`host/SharingHost.kt`） | `SharingHost.android.kt`：`RequestPermission`（POST_NOTIFICATIONS）+ `StartActivityForResult`（MediaProjection 授权）+ 启动前台服务 | `SharingHost.desktop.kt`：直接调用桌面采集 | **已实现** |
@@ -117,7 +117,7 @@ composeApp/src/
 平台采集 (MediaProjection/ImageReader 或 Desktop)
    │  仅保留最新 PlatformImage，不排队
    ▼
-FrameEncoder.encodeJpeg(image, quality = 65, maxLongEdge = 960): EncodedJpeg?
+FrameEncoder.encodeJpeg(image, quality = 80, maxLongEdge = 1280): EncodedJpeg?
    │  缩放 + JPEG 压缩为 EncodedJpeg(bytes, width, height)
    ▼
 LatestFrameCache.update(jpeg, capturedAtEpochMs)
@@ -282,7 +282,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | 首页与标注渲染 | `commonMain/App.kt`、`host/AirBoardRuntime.kt`、`host/AirBoardController.kt` | Desktop 入口直接 `App()`；首页状态绑定、复制、标注开关与 `AnnotationPreviewCard` 的归一化坐标/线宽/橡皮擦语义与 Android 完全一致 |
 | 本地服务与协议 | `server/KtorAirBoardServer.kt`、`server/FrameTokenStore.kt`、`server/ServerContract.kt` | 同一 CIO 服务、8080..8099 端口避让、页面令牌、`/ws` 认证/广播/错误码全部复用 |
 | 页面内嵌与校验 | `composeApp/build.gradle.kts` 的 `generateWebAssets` | Desktop 打包时内置同一份 `WebAssets.INDEX_HTML`，构建期 `node --check` 校验内联脚本 |
-| 屏幕采集与编码 | `desktopMain/capture/DesktopScreenCapture.kt`、`DesktopFrameEncoder.kt` | `java.awt.Robot` 采集主屏 + 最长边 960 / 质量 65 JPEG；Phase 2 扩展多屏与 DPI 适配 |
+| 屏幕采集与编码 | `desktopMain/capture/DesktopScreenCapture.kt`、`DesktopFrameEncoder.kt` | `java.awt.Robot` 采集主屏 + 最长边 1280 / 质量 80 JPEG；Phase 2 扩展多屏与 DPI 适配 |
 | 共享宿主 | `desktopMain/host/SharingHost.desktop.kt` | 直接驱动采集启动/停止；Phase 2 在注释占位处注入多屏/DPI/托盘回调 |
 | 回归与验收 | `protocol/relay-regression.js`（基础 8 项 + `--edges` 6 项）、`docs/DEVICE_TEST_CHECKLIST.md` | 与 Android 共用同一脚本、同一浏览器页面与同一验收清单（P2-1..P2-4） |
 
@@ -291,7 +291,7 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | 补齐项 | 现状 | 目标 | 主要落点 |
 | --- | --- | --- | --- |
 | 多屏选择 | 仅抓取主屏 | 枚举屏幕并在首页/托盘选择采集目标屏幕，记录选中屏幕索引/边界 | `DesktopScreenCapture.desktop.kt`、`SharingHost.desktop.kt`、首页/托盘 UI |
-| DPI 缩放 | 未区分逻辑/物理像素与 HiDPI 缩放 | 按目标屏 `GraphicsConfiguration` 的缩放与边界采集；输出帧最长边仍 ≤ 960、宽高比正确 | `DesktopScreenCapture.desktop.kt`、`DesktopFrameEncoder.desktop.kt` |
+| DPI 缩放 | 未区分逻辑/物理像素与 HiDPI 缩放 | 按目标屏 `GraphicsConfiguration` 的缩放与边界采集；输出帧最长边仍 ≤ 1280、宽高比正确 | `DesktopScreenCapture.desktop.kt`、`DesktopFrameEncoder.desktop.kt` |
 | macOS 屏幕录制权限 | 无授权弹窗，需系统设置授予屏幕录制权限 | 开始共享前检测权限并给出引导文案与“打开系统设置”入口；未授权时明确失败不静默采集 | `SharingHost.desktop.kt` + 平台检测 |
 | Windows 防火墙 | 首次监听可能弹出入站提示 | 提示用户允许“专用网络”；端口冲突沿用 8080..8099 自动避让 | `App.kt` 提示条 / 文档 |
 | 托盘常驻 | 关闭窗口即退出（`exitApplication`） | 最小化/关闭到托盘；托盘菜单提供开始共享/停止共享/显示窗口/退出；共享中关闭窗口保持服务 | `desktopMain/Main.kt`、`SharingHost.desktop.kt` 托盘回调占位 |
@@ -415,18 +415,18 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 | 层 | 位置 | 行为 |
 | --- | --- | --- |
 | 1. 采集端变化检测 | `capture/FrameChangeDetector.kt`（接口 + `GridFrameChangeDetector` 纯逻辑 + expect 工厂）、`FrameChangeDetector.android.kt`（Bitmap `getPixel`）、`FrameChangeDetector.desktop.kt`（BufferedImage `getRGB`）、`host/AirBoardController.kt` 帧管线 | 新帧先与“上一次已编码帧”做 32×32 网格采样对比；仅显著变化才编码 JPEG 并 `frameCache.update`（`seq++`）；无变化跳过编码、不递增 seq |
-| 2. 自适应频率 + 无客户端暂停 | `capture/FramePushPolicy.kt`（`AdaptiveFramePacer`、`CaptureIdleGate` 纯状态机）、`AirBoardController.startPipeline`、`ScreenCapture.setCaptureMode(paused, minIntervalMs)`（Android / Desktop actual） | 连续 N 次无变化降频（约 8fps → 2fps），变化后立即恢复高频并保持 5 秒；WS 客户端数为 0 且 15 秒内无 `/status` 或 `/frame.jpg` 请求时暂停采集/编码（保留最后一帧），新客户端或 HTTP 请求到来立即恢复 |
-| 3. 浏览器端跳过请求 | `web/www/index.html` `startFramePolling` | 每 500ms 轮询 `/status`（轻量 JSON）；仅当 `frameSeq` 变化或画面尚未就绪时才请求 `/frame.jpg`；保留 503/403 与错误退避逻辑 |
+| 2. 自适应频率 + 无客户端暂停 | `capture/FramePushPolicy.kt`（`AdaptiveFramePacer`、`CaptureIdleGate` 纯状态机）、`AirBoardController.startPipeline`、`ScreenCapture.setCaptureMode(paused, minIntervalMs)`（Android / Desktop actual） | 连续 N 次无变化降频（约 8fps → 1fps / 1000ms），变化后立即恢复高频并保持 5 秒；采集与管线为固定周期节拍（扣除处理耗时）；WS 客户端数为 0 且 15 秒内无 `/status` 或 `/frame.jpg` 请求时暂停采集/编码（保留最后一帧），新客户端或 HTTP 请求到来立即恢复 |
+| 3. 浏览器端跳过请求 | `web/www/index.html` `startFramePolling` | 轮询 `/status`（轻量 JSON）自适应：动态 125ms，连续 10 次 `frameSeq` 未变化后降为 500ms，变化立即恢复 125ms 并重置计数；仅当 `frameSeq` 变化或画面尚未就绪时才请求 `/frame.jpg`；保留 503/403 与错误退避逻辑 |
 
 ### 11.2 配置常量（`commonMain/core/AppConfig.kt`）
 
 | 常量 | 值 | 说明 |
 | --- | --- | --- |
-| `FRAME_CHANGE_THRESHOLD_RATIO` | `0.005` | 差异采样点占比 > 0.5% 才视为显著变化（32×32=1024 点：≤5 点无变化，≥6 点变化） |
+| `FRAME_CHANGE_THRESHOLD_RATIO` | `0.002` | 差异采样点占比 > 0.2% 才视为显著变化（32×32=1024 点：≤2 点无变化，≥3 点变化） |
 | `FRAME_CHANGE_SAMPLE_GRID` | `32` | 网格边长，每帧采样 1024 点（按网格单元中心取点，不逐像素对比） |
 | `IDLE_PAUSE_TIMEOUT_MS` | `15_000L` | 无 WS 客户端且无 HTTP 请求持续 15 秒后暂停采集与编码 |
 | `ADAPTIVE_IDLE_AFTER_N_UNCHANGED` | `10` | 连续 10 次无变化后允许降频 |
-| `ADAPTIVE_LOW_FPS` | `2` | 降频档帧率（500ms 间隔）；高频档沿用 120ms（约 8fps） |
+| `ADAPTIVE_IDLE_INTERVAL_MS` | `1000L` | 降频档采集间隔（1fps）；高频档沿用 120ms（约 8fps） |
 | `ADAPTIVE_RECOVER_MS` | `5_000L` | 检测到变化后保持高频的时间窗口 |
 
 ### 11.3 变化检测
@@ -440,12 +440,12 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 ### 11.4 自适应频率状态机（`AdaptiveFramePacer`）
 
 - 初始高频（`HIGH_FREQ_INTERVAL_MS = 120ms`，约 8fps）；
-- `onFrameCompared(nowMs, changed=false)`：`unchangedCount++`；当 `unchangedCount >= 10` 且 `nowMs >= highFrequencyUntilMs` 时 `lowFrequency = true`，间隔切到 `LOW_FREQ_INTERVAL_MS = 1000 / ADAPTIVE_LOW_FPS = 500ms`；
+- `onFrameCompared(nowMs, changed=false)`：`unchangedCount++`；当 `unchangedCount >= 10` 且 `nowMs >= highFrequencyUntilMs` 时 `lowFrequency = true`，间隔切到 `LOW_FREQ_INTERVAL_MS = ADAPTIVE_IDLE_INTERVAL_MS = 1000ms`；
 - `onFrameCompared(nowMs, changed=true)`：`unchangedCount = 0`、`highFrequencyUntilMs = nowMs + 5000`、`lowFrequency = false`，立即恢复高频；
 - 恢复窗口内即使又连续 10 次无变化也不降频，窗口结束后首个无变化帧才允许再次降频；
-- `intervalMs()` 同时下发给 `ScreenCapture.setCaptureMode` 与帧管线 `delay`：
+- `intervalMs()` 同时下发给 `ScreenCapture.setCaptureMode` 与帧管线 `delay`；帧管线与 Desktop 采集均为固定周期节拍（末尾等待扣除本轮检测/编码或抓屏耗时），避免处理耗时叠加导致实际帧率低于目标：
   - Android：`onImageAvailable` 在 `paused` 时直接丢弃并关闭 `Image`（不做位图分配/拷贝），`minIntervalMs` 限制接受新帧的最小间隔；
-  - Desktop：`capturePaused` 时跳过 `Robot` 抓屏（仅 100ms 轮询恢复），`minIntervalMs` 作为抓帧 `delay`。
+  - Desktop：`capturePaused` 时跳过 `Robot` 抓屏（仅 100ms 轮询恢复），`minIntervalMs` 作为抓帧周期（扣除抓屏耗时）。
 
 ### 11.5 无客户端暂停（`CaptureIdleGate`）
 
@@ -458,11 +458,11 @@ Android 屏幕采集已运行在 `ScreenCaptureService`（`foregroundServiceType
 ### 11.6 `/frame.jpg` 语义与浏览器优化
 
 - **不变**：始终返回最新一帧（无帧 503），服务端不返回 304 / 不新增 `ETag`（可选的 `If-None-Match` 优化仅记录在此，本批不做）；
-- 浏览器：`CONFIG.statusPollIntervalMs = 500`；`startFramePolling` 先 `fetch('/status')`，取 `frameSeq` / `frameAvailable`：
-  - `frameAvailable === true && lastSeq !== null && seq === lastSeq && frameReady` → 跳过 `/frame.jpg`；
+- 浏览器：`CONFIG.statusPollIntervalMs = 125`、`statusPollIdleIntervalMs = 500`、`statusPollIdleAfterN = 10`；`startFramePolling` 先 `fetch('/status')`，取 `frameSeq` / `frameAvailable`：
+  - `frameAvailable === true && lastSeq !== null && seq === lastSeq && frameReady` → 跳过 `/frame.jpg`；连续 10 次未变化后轮询间隔由 125ms 降到 500ms（静态省电/省 CPU），`frameSeq` 变化拉帧成功后立即恢复 125ms 并重置计数；
   - 否则请求 `/frame.jpg`，200 时用响应头 `X-Frame-Seq` 更新 `lastSeq`（缺失则用 status 的 seq），继续沿用 blob 加载与 `frameReady` 状态；
   - 503/403/非 200/网络异常仍按原逻辑提示并退避到 `slowPollMs = 800ms`；`lastSeq` 为 `startFramePolling` 局部变量，重连/重新配对时自然重置为首轮必拉帧；
-- 请求成本：静态画面下约 2 次/秒轻量 `/status`，`/frame.jpg` 为 0；画面变化时每次变化触发 1 次拉帧；
+- 请求成本：动态画面约 8 次/秒轻量 `/status` 与对应拉帧；静态画面稳定后降为约 2 次/秒 `/status`（500ms），`/frame.jpg` 为 0；画面变化时每次变化触发 1 次拉帧；
 - 协议偏差：**无**（仅补充 `protocol/PROTOCOL.md` 对 `frameSeq` 递增语义与“不返回 304”的说明）。
 
 ### 11.7 验证要点
