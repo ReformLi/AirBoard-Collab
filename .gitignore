@@ -79,6 +79,7 @@ _build*.txt
 
 # ===== 验收截图（docs 下贴图） =====
 docs/screenshots/
+.screenshots/
 
 # ===== 其他编辑器备份 =====
 *.bak
