@@ -4,12 +4,29 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- 通知小图标：白色屏幕轮廓 + 底座 -->
+    <!-- 通知栏单色小图标：与 ic_launcher_foreground.xml 同几何（108→24 等比缩放 2/9），
+         仅取 alpha 通道由系统着色，故全部使用白色描边 + 透明填充；
+         沿用桌面端 ≤32px 小尺寸策略：加粗描边、底座省略竖杆、批注折线简化为两段折峰。 -->
+    <!-- 显示器圆角轮廓：108 viewport M38,34 H70 A8,8 ... Z（x=30..78, y=34..72, r=8） -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M2,4h20v13H2V4zM4,6v9h16V6H4z" />
+        android:fillColor="#00000000"
+        android:pathData="M8.44,7.56 H15.56 A1.78,1.78 0 0 1 17.33,9.33 V14.22 A1.78,1.78 0 0 1 15.56,16 H8.44 A1.78,1.78 0 0 1 6.67,14.22 V9.33 A1.78,1.78 0 0 1 8.44,7.56 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <!-- 底座：108 viewport M44,81 H64（≤32px 省略竖杆 M54,72 V79） -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M8,19h8v2H8z" />
+        android:fillColor="#00000000"
+        android:pathData="M9.78,18 H14.22"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+    <!-- 批注折线：108 viewport M41,58 L54,46 L67,55（≤32px 两段折峰） -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.11,12.89 L12,10.22 L14.89,12.22"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
 </vector>

@@ -1,14 +1,11 @@
 package com.hpu.airboard.tray
 
-import java.awt.Color
+import com.hpu.airboard.icon.DesktopAirBoardIcon
 import java.awt.EventQueue
-import java.awt.Font
-import java.awt.Graphics2D
 import java.awt.GraphicsEnvironment
 import java.awt.Image
 import java.awt.MenuItem
 import java.awt.PopupMenu
-import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.event.MouseAdapter
@@ -94,39 +91,11 @@ internal fun closeDialogChoices(trayAvailable: Boolean): List<CloseChoice> =
 internal const val TRAY_ICON_SIZE: Int = 32
 
 /**
- * 用 JDK 内置 `BufferedImage` + `Graphics2D` 绘制托盘图标（不引入二进制资源文件）：
- * 深色圆角方块底 + 品牌橙圆角内块 + 白色字母 "A"。
- * macOS 会把托盘图标当模板图标自适应为单色轮廓，Windows/Linux 显示原色。
+ * 托盘图标：复用 [DesktopAirBoardIcon] 统一绘制（与 Android 启动器图标同款），
+ * 默认 32×32，小尺寸下描边已按比例加粗；macOS 会将托盘图标当模板图标自适应为单色。
  */
-internal fun createTrayIconImage(size: Int = TRAY_ICON_SIZE): BufferedImage {
-    val imageSize = size.coerceAtLeast(16)
-    val image = BufferedImage(imageSize, imageSize, BufferedImage.TYPE_INT_ARGB)
-    val g: Graphics2D = image.createGraphics()
-    try {
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-        val arc = (imageSize * 0.28).toInt().coerceAtLeast(2)
-
-        g.color = Color(0x0E, 0x10, 0x14, 255)
-        g.fillRoundRect(0, 0, imageSize, imageSize, arc, arc)
-
-        g.color = Color(0xFF, 0x6B, 0x35, 255)
-        val inset = (imageSize * 0.12).toInt()
-        g.fillRoundRect(inset, inset, imageSize - inset * 2, imageSize - inset * 2, arc, arc)
-
-        g.color = Color.WHITE
-        val fontSize = (imageSize * 0.56).toInt().coerceAtLeast(8)
-        g.font = Font(Font.SANS_SERIF, Font.BOLD, fontSize)
-        val metrics = g.fontMetrics
-        val text = "A"
-        val x = (imageSize - metrics.stringWidth(text)) / 2
-        val y = (imageSize - metrics.height) / 2 + metrics.ascent
-        g.drawString(text, x, y)
-    } finally {
-        g.dispose()
-    }
-    return image
-}
+internal fun createTrayIconImage(size: Int = TRAY_ICON_SIZE): BufferedImage =
+    DesktopAirBoardIcon.draw(size)
 
 // ---------------------------------------------------------------------------
 // SystemTray 封装（可注入可用性判断与图标工厂，便于测试降级路径）

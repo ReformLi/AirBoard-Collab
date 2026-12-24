@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.hpu.airboard.host.AirBoardRuntime
+import com.hpu.airboard.icon.DesktopAirBoardIcon
 import com.hpu.airboard.host.rememberSharingHost
 import com.hpu.airboard.server.ServerState
 import com.hpu.airboard.tray.CloseChoice
@@ -170,6 +173,8 @@ fun main() = application {
         )
     }
 
+    // 窗口标题栏 / 任务栏图标：与托盘、打包图标共用同一绘制函数（对齐 Android 启动器图标）
+    val windowIcon = remember { BitmapPainter(DesktopAirBoardIcon.draw(64).toComposeImageBitmap()) }
     Window(
         onCloseRequest = {
             if (sharingActive) {
@@ -181,6 +186,7 @@ fun main() = application {
         },
         state = windowState,
         title = "AirBoard 同屏批注",
+        icon = windowIcon,
     ) {
         // 规范 4 节断点表：Desktop 最小 760×580dp（> 600dp 断点，始终双栏；保证左栏状态卡片
         // 在共享态完整可见，右栏在 760px 宽下由内部滚动兜底）；

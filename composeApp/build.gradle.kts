@@ -6,9 +6,12 @@ import org.gradle.api.tasks.bundling.Zip
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.awt.BasicStroke
 import java.awt.Color
-import java.awt.Font
 import java.awt.RenderingHints
+import java.awt.geom.Line2D
+import java.awt.geom.Path2D
+import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -50,76 +53,109 @@ val appVersion: String = run {
 
 // ===== 桌面打包图标生成（JDK 自带 BufferedImage + Graphics2D + ImageIO，不引入新依赖） =====
 
+/**
+ * 打包图标绘制：复刻 desktopMain `DesktopAirBoardIcon.draw()` 与 Android
+ * `res/drawable/ic_launcher_foreground.xml` 的同一套几何（108×108 viewport）：
+ * 深色 #0E1014 底 + 白色显示器轮廓/底座 + 橙色 #FF6B35 折线笔迹。
+ * 构建脚本无法直接调用 app 源码，改动时须同步 `DesktopAirBoardIcon.kt`。
+ */
 fun drawAirBoardIcon(size: Int): BufferedImage {
     val imageSize = size.coerceAtLeast(16)
     val image = BufferedImage(imageSize, imageSize, BufferedImage.TYPE_INT_ARGB)
     val g = image.createGraphics()
     try {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-        val arc = (imageSize * 0.24).toInt().coerceAtLeast(2)
 
+        val s = imageSize.toFloat()
+        val k = s / 108f
+        val compact = s <= 32f
+        val stroke = if (s <= 64f) maxOf(4f * k, s * 0.042f) else 4f * k
+
+        val corner = (s * 0.16f).toInt().coerceAtLeast(1)
         g.color = Color(0x0E, 0x10, 0x14, 255)
-        g.fillRoundRect(0, 0, imageSize, imageSize, arc, arc)
+        g.fillRoundRect(0, 0, imageSize, imageSize, corner, corner)
 
-        val inset = (imageSize * 0.12).toInt()
+        g.stroke = BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.color = Color(0xF5, 0xF7, 0xFA, 255)
+        g.draw(RoundRectangle2D.Float(30f * k, 34f * k, 48f * k, 38f * k, 16f * k, 16f * k))
+
+        if (compact) {
+            g.draw(Line2D.Float(44f * k, 79f * k, 64f * k, 79f * k))
+        } else {
+            g.draw(Line2D.Float(54f * k, 72f * k, 54f * k, 79f * k))
+            g.draw(Line2D.Float(44f * k, 81f * k, 64f * k, 81f * k))
+        }
+
         g.color = Color(0xFF, 0x6B, 0x35, 255)
-        g.fillRoundRect(inset, inset, imageSize - inset * 2, imageSize - inset * 2, arc, arc)
-
-        g.color = Color.WHITE
-        g.font = Font(Font.SANS_SERIF, Font.BOLD, (imageSize * 0.54).toInt().coerceAtLeast(8))
-        val metrics = g.fontMetrics
-        val text = "A"
-        val x = (imageSize - metrics.stringWidth(text)) / 2
-        val y = (imageSize - metrics.height) / 2 + metrics.ascent
-        g.drawString(text, x, y)
+        g.stroke = BasicStroke(
+            if (compact) stroke * 0.95f else stroke,
+            BasicStroke.CAP_ROUND,
+            BasicStroke.JOIN_ROUND,
+        )
+        val trace = Path2D.Float()
+        trace.moveTo(41f * k, 58f * k)
+        if (compact) {
+            // ≤32px 简化为两段折峰，避免三段细节在 8px 内糊成色块
+            trace.lineTo(54f * k, 46f * k)
+            trace.lineTo(67f * k, 55f * k)
+        } else {
+            trace.lineTo(50f * k, 47f * k)
+            trace.lineTo(56f * k, 54f * k)
+            trace.lineTo(67f * k, 43f * k)
+        }
+        g.draw(trace)
     } finally {
         g.dispose()
     }
     return image
 }
 
-/** 生成标准 Windows ICO：每个尺寸为 32 位 BGRA DIB（BITMAPINFOHEADER + XOR 位图 + AND 掩码）。 */
+/** 生成标准 Windows ICO：16/32/48 为 32 位 BGRA DIB，256 使用 PNG 压缩载荷（Vista+ 标准）。 */
 fun writeIcoIcon(output: File, sizes: List<Int>) {
     val entries = sizes.map { size ->
         val image = drawAirBoardIcon(size)
         val w = image.width
         val h = image.height
-        val maskRowBytes = ((w + 31) / 32) * 4
         val data = ByteArrayOutputStream()
-        fun le16(v: Int) {
-            data.write(v and 0xFF)
-            data.write((v ushr 8) and 0xFF)
-        }
-        fun le32(v: Int) {
-            data.write(v and 0xFF)
-            data.write((v ushr 8) and 0xFF)
-            data.write((v ushr 16) and 0xFF)
-            data.write((v ushr 24) and 0xFF)
-        }
-        // BITMAPINFOHEADER：biHeight = 2 * height（XOR + AND）
-        le32(40)
-        le32(w)
-        le32(h * 2)
-        le16(1)
-        le16(32)
-        le32(0)
-        le32(0)
-        le32(0)
-        le32(0)
-        le32(0)
-        le32(0)
-        for (y in h - 1 downTo 0) {
-            for (x in 0 until w) {
-                val argb = image.getRGB(x, y)
-                data.write(argb and 0xFF)
-                data.write((argb ushr 8) and 0xFF)
-                data.write((argb ushr 16) and 0xFF)
-                data.write((argb ushr 24) and 0xFF)
+        if (size >= 256) {
+            ImageIO.write(image, "png", data)
+        } else {
+            val maskRowBytes = ((w + 31) / 32) * 4
+            fun le16(v: Int) {
+                data.write(v and 0xFF)
+                data.write((v ushr 8) and 0xFF)
             }
+            fun le32(v: Int) {
+                data.write(v and 0xFF)
+                data.write((v ushr 8) and 0xFF)
+                data.write((v ushr 16) and 0xFF)
+                data.write((v ushr 24) and 0xFF)
+            }
+            // BITMAPINFOHEADER：biHeight = 2 * height（XOR + AND）
+            le32(40)
+            le32(w)
+            le32(h * 2)
+            le16(1)
+            le16(32)
+            le32(0)
+            le32(0)
+            le32(0)
+            le32(0)
+            le32(0)
+            le32(0)
+            for (y in h - 1 downTo 0) {
+                for (x in 0 until w) {
+                    val argb = image.getRGB(x, y)
+                    data.write(argb and 0xFF)
+                    data.write((argb ushr 8) and 0xFF)
+                    data.write((argb ushr 16) and 0xFF)
+                    data.write((argb ushr 24) and 0xFF)
+                }
+            }
+            data.write(ByteArray(maskRowBytes * h))
         }
-        data.write(ByteArray(maskRowBytes * h))
         Pair(size, data.toByteArray())
     }
 

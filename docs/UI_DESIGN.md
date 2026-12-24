@@ -503,6 +503,7 @@ font-family（配对码/等宽）: ui-monospace, SFMono-Regular, Menlo, Consolas
 - 舞台背景可使用 `#08090C` 与极淡棋盘/径向渐变；画面容器带 1px `border` 与 `radiusMd`，溢出隐藏；舞台内 `<img>` 与透明 `<canvas>` 由 `.stage-content` 容器包裹（`position: absolute; inset: 0`），仅该容器承担全屏非编辑态的缩放/平移变换（见 3.10），空态文案与占位提示不随画面变换。无画面时在容器内显示占位图标（内联 SVG：显示器轮廓）+ “发起端已连接，等待画面…”。
 - 工具栏悬浮在舞台底部居中（距底部 20px，`padding-bottom: env(safe-area-inset-bottom)`），不与画面重叠时遮住关键区域可接受；移动端（`< 480px`，与 4 节断点表一致）改为底部固定条，宽度 100%，贴安全区，允许横向滚动。
 - 全屏态（3.6）：隐藏顶栏与底部工具栏，舞台铺满视口，由全屏悬浮工具栏（3.8）接管；非全屏布局保持本节与 3.4 既有描述。
+- 浏览器标签页 favicon：`web/www/index.html` 的 `<head>` 内（`viewport` 之后）内联一行 `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,...">`，品牌同款 SVG data URI——16×16 viewBox 简化版，深色圆角底 `#0E1014` + 白色显示器圆角轮廓/底座（`#F5F7FA`，沿用 ≤32px 策略省略底座竖杆）+ 橙色 `#FF6B35` 两段折峰折线，描边 1.5 保证 16px 可读；base64 编码避免 URL 编码下颜色值 `#` 被当作 fragment 截断。不新增外部资源文件、不改 Ktor 路由（不提供 `/favicon.ico`，老浏览器请求得 404 无功能影响），未配置 `apple-touch-icon`（项目不做 PWA）。
 
 ### 3.2 配对遮罩
 
