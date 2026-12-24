@@ -61,7 +61,8 @@ private const val DESKTOP_NOTICE_MS = 2400L
  *   退出需通过托盘“退出”或关窗选“停止共享并退出”。
  */
 fun main() = application {
-    val windowState = rememberWindowState(width = 480.dp, height = 860.dp)
+    // 宽屏双栏布局（规范 4 节断点 600dp）：初始 840×680dp（实测 840 宽 ACTIVE 态一屏放下的紧凑尺寸）
+    val windowState = rememberWindowState(width = 840.dp, height = 680.dp)
     val controller = AirBoardRuntime.controller
     val host = rememberSharingHost()
     val uiState by controller.ui.collectAsState()
@@ -181,10 +182,14 @@ fun main() = application {
         state = windowState,
         title = "AirBoard 同屏批注",
     ) {
-        DisposableEffect(window) {
+        // 规范 4 节断点表：Desktop 最小 760×580dp（> 600dp 断点，始终双栏；保证左栏状态卡片
+        // 在共享态完整可见，右栏在 760px 宽下由内部滚动兜底）；
+        // ComposeWindow 的窗口尺寸/最小尺寸单位与 Dp 状态一致（不能按 density 预乘，
+        // 否则最小尺寸会被放大为 760*density dp，反把初始窗口顶大）。
+        val minimumSizePx = Dimension(760, 580)
+        DisposableEffect(window, minimumSizePx) {
             mainWindow = window
-            // 规范 4 节断点表：Desktop 窗口最小约 400×640dp（与 rememberWindowState 的 dp 口径一致）
-            window.minimumSize = Dimension(400, 640)
+            window.minimumSize = minimumSizePx
             onDispose {
                 if (mainWindow === window) mainWindow = null
             }

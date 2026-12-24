@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hpu.airboard.AirBoardColors
@@ -391,6 +392,21 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
 
     val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
+    // ACTIVE / HIDDEN 态说明压缩为单行：宽屏双栏右栏空间有限，避免长说明把下方二维码卡片挤到窗口底边。
+    // 完整语义仍由 desktopOverlayEntryUi 维护（desktopTest 覆盖），此处仅决定渲染的短文案。
+    val compactActiveHint = ui.status == DesktopOverlayEntryStatus.ACTIVE ||
+        ui.status == DesktopOverlayEntryStatus.HIDDEN
+    val displayHint = if (!compactActiveHint) {
+        ui.hint
+    } else if (overlayState.annotationsHidden && overlayState.toolbarHidden) {
+        "批注层与工具栏均已隐藏，可从下方开关恢复或关闭"
+    } else if (overlayState.annotationsHidden) {
+        "批注层已隐藏，浏览器同步只读；可从下方开关恢复"
+    } else if (overlayState.toolbarHidden) {
+        "批注层已显示，可点右下角工具栏编辑/观看；工具栏已隐藏"
+    } else {
+        "置顶批注层已显示，可点右下角工具栏编辑/观看"
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -405,7 +421,7 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                 .clip(cardShape)
                 .background(AirBoardColors.Surface)
                 .border(1.dp, AirBoardColors.Border, cardShape)
-                .padding(if (compact) 16.dp else 20.dp),
+                .padding(if (compact) 12.dp else 16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -426,13 +442,15 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             Text(
-                text = ui.hint,
+                text = displayHint,
                 color = AirBoardColors.TextMuted,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
+                maxLines = if (compactActiveHint) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
             )
 
             val message = overlayState.message
@@ -483,68 +501,59 @@ actual fun PlatformFloatingOverlayEntry(isSharing: Boolean, enabled: Boolean) {
                     disabledUncheckedTrackColor = AirBoardColors.SurfaceRaised,
                     disabledUncheckedBorderColor = AirBoardColors.Border,
                 )
-                // 组 18：原单个“隐藏置顶批注层”开关拆为两个独立开关（与 Android 组 2 结构一致，均不持久化）
+                // 组 18：两个独立开关（与 Android 组 2 结构一致，均不持久化）；双栏压缩为同一行水平排布、省略长副文案
                 // 开关 1：隐藏批注层（与工具栏“隐藏批注层”按钮共用 controller.annotationsHidden，广播浏览器）
-                Spacer(Modifier.height(12.dp))
+                // 开关 2：隐藏工具栏（纯本地状态，仅隐藏工具栏窗口、批注层保留；不广播浏览器）
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = "隐藏批注层",
+                            modifier = Modifier.weight(1f),
                             color = AirBoardColors.TextPrimary,
                             fontSize = 13.sp,
+                            maxLines = 1,
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "开启后不显示标注：置顶批注层不渲染标注、浏览器端同步隐藏且不可标注，标注数据保留（默认关闭）",
-                            color = AirBoardColors.TextMuted,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                        Spacer(Modifier.width(4.dp))
+                        Switch(
+                            checked = overlayState.annotationsHidden,
+                            onCheckedChange = { DesktopFloatingOverlay.setAnnotationsHidden(it) },
+                            enabled = enabled,
+                            colors = switchColors,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = overlayState.annotationsHidden,
-                        onCheckedChange = { DesktopFloatingOverlay.setAnnotationsHidden(it) },
-                        enabled = enabled,
-                        colors = switchColors,
-                    )
-                }
-                // 开关 2：隐藏工具栏（纯本地状态，仅隐藏工具栏窗口、批注层保留；不广播浏览器）
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = "隐藏工具栏",
+                            modifier = Modifier.weight(1f),
                             color = AirBoardColors.TextPrimary,
                             fontSize = 13.sp,
+                            maxLines = 1,
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "开启后仅隐藏工具栏：标注仍显示在屏幕上，可从本开关恢复（默认关闭）",
-                            color = AirBoardColors.TextMuted,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                        Spacer(Modifier.width(4.dp))
+                        Switch(
+                            checked = overlayState.toolbarHidden,
+                            onCheckedChange = { DesktopFloatingOverlay.setToolbarHidden(it) },
+                            enabled = enabled,
+                            colors = switchColors,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = overlayState.toolbarHidden,
-                        onCheckedChange = { DesktopFloatingOverlay.setToolbarHidden(it) },
-                        enabled = enabled,
-                        colors = switchColors,
-                    )
                 }
             }
 
             // 不支持透明置顶窗口的系统不展示开启按钮，仅保留状态与说明文案
             if (ui.status != DesktopOverlayEntryStatus.UNSUPPORTED) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (ui.hideToggleVisible) 8.dp else 12.dp))
 
                 when (ui.status) {
                     DesktopOverlayEntryStatus.UNSUPPORTED -> Unit

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -159,6 +160,9 @@ private const val TOAST_ERROR_MS = 3200L
 /** 窄屏布局（消费端宽度 < 480dp，规范 4 节断点表）：卡片内边距 16dp、标题 26sp。 */
 internal val LocalCompactHome = compositionLocalOf { false }
 
+/** 宽屏双栏断点（规范 4 节）：可用宽度 ≥ 600dp 时启用左状态 / 右引导双栏；Android 手机与普通小窗口均 < 600dp。 */
+private val WIDE_LAYOUT_MIN_WIDTH = 600.dp
+
 /**
  * 跨平台首页。
  *
@@ -221,7 +225,26 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
             contentAlignment = Alignment.TopCenter,
         ) {
             val narrow = maxWidth < 480.dp
+            val wide = maxWidth >= WIDE_LAYOUT_MIN_WIDTH
             CompositionLocalProvider(LocalCompactHome provides narrow) {
+                if (wide) {
+                    WideHomeLayout(
+                        uiState = uiState,
+                        localIp = localIp,
+                        shareHost = shareHost,
+                        sharePort = sharePort,
+                        shareUrl = shareUrl,
+                        pairingCode = pairingCode,
+                        copiedField = copiedField,
+                        onCopy = copyText,
+                        onStartSharing = { controller.startSharing(host) },
+                        onStopSharing = { controller.stopSharing(host) },
+                        onAllowAnnotationChange = { controller.setAllowAnnotation(it) },
+                        onDismissNotice = { controller.dismissNotice() },
+                        strokes = strokeSnapshot,
+                    )
+                } else {
+                // 单列布局（Android 手机、< 600dp 小窗口）：与宽屏改造前完全一致
                 Column(
                     modifier = Modifier
                         .widthIn(max = 480.dp)
@@ -304,6 +327,7 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
                         textAlign = TextAlign.Center,
                     )
                 }
+                }
 
                 // Toast（规范 5 表 Toast）：底部居中、surfaceRaised + 1px 边框 + radiusPill
                 toast?.let { current ->
@@ -339,6 +363,202 @@ fun App(controller: AirBoardController = AirBoardRuntime.controller) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 宽屏双栏首页（可用宽度 ≥ [WIDE_LAYOUT_MIN_WIDTH]，Desktop 默认 / 平板横屏）。
+ *
+ * 顶部品牌行跨两栏；左栏主状态卡片（约 40%），右栏承载引导区（约 60%，滚动兜底）。
+ * 二维码在右栏常驻：未共享时显示占位，共享中显示可扫二维码，切换不引起布局跳动。
+ * 状态绑定与单列布局完全一致，仅作布局重排。
+ */
+@Composable
+private fun WideHomeLayout(
+    uiState: AirBoardUiState,
+    localIp: String?,
+    shareHost: String?,
+    sharePort: Int,
+    shareUrl: String,
+    pairingCode: String?,
+    copiedField: String?,
+    onCopy: (String, String) -> Unit,
+    onStartSharing: () -> Unit,
+    onStopSharing: () -> Unit,
+    onAllowAnnotationChange: (Boolean) -> Unit,
+    onDismissNotice: () -> Unit,
+    strokes: StrokeSnapshot,
+) {
+    val isRunning = uiState.serverState is ServerState.Running
+    val qrAvailable = isRunning && pairingCode != null && shareHost != null
+    val qrContent = pairingQrContent(shareHost ?: "127.0.0.1", sharePort, pairingCode ?: "------")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp),
+    ) {
+        // 顶部品牌行跨全宽
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                AppTitleRow()
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = AppConfig.APP_SLOGAN,
+                    color = AirBoardColors.TextMuted,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "$platformName · v${AppConfig.APP_VERSION} · 纯局域网 · 不经过公网服务器",
+                color = AirBoardColors.TextMuted,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                textAlign = TextAlign.End,
+            )
+        }
+
+        // 品牌行以下为剩余高度：双栏内容块紧接品牌行顶部对齐（去掉标题与内容间的大空隙），
+        // 上下留白由收紧后的窗口高度自然消减；两栏自身顶部对齐、不强行拉满高度，
+        // 内容超出时仅右栏内部滚动兜底。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                // 左栏约 40%（状态卡片内容少，收窄后 URL 字号自动降档仍完整单行），按内容自然高度，不滚动
+                Column(modifier = Modifier.weight(40f)) {
+                    StatusCard(
+                        uiState = uiState,
+                        localIp = localIp,
+                        shareHost = shareHost,
+                        sharePort = sharePort,
+                        shareUrl = shareUrl,
+                        pairingCode = pairingCode,
+                        copiedField = copiedField,
+                        onCopy = onCopy,
+                        onStartSharing = onStartSharing,
+                        onStopSharing = onStopSharing,
+                        onAllowAnnotationChange = onAllowAnnotationChange,
+                        onDismissNotice = onDismissNotice,
+                        showQrChip = false,
+                        wide = true,
+                    )
+                }
+
+                // 右栏（约 60%）：内容密集，按内容自然高度，内容多时内部滚动兜底
+                Column(modifier = Modifier.weight(60f)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        PlatformScreenSelector(isSharing = isRunning, enabled = !uiState.busy)
+                        PlatformSharingHints(isSharing = isRunning)
+                        PlatformFloatingOverlayEntry(isSharing = isRunning, enabled = !uiState.busy)
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PairingQrCard(
+                                modifier = Modifier.width(200.dp),
+                                available = qrAvailable,
+                                content = qrContent,
+                                caption = if (qrAvailable) "配对码 $pairingCode" else "共享后可扫码配对",
+                            )
+                            AnnotationPreviewCard(
+                                modifier = Modifier.weight(1f),
+                                strokes = strokes,
+                                frameWidth = uiState.status.frameWidth,
+                                frameHeight = uiState.status.frameHeight,
+                                wide = true,
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        sharingGuideOf(uiState)?.let { guide ->
+                            Text(
+                                text = guide,
+                                color = AirBoardColors.TextMuted,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 宽屏右栏常驻二维码卡片：固定尺寸保证空闲 → 共享切换无布局跳动。 */
+@Composable
+private fun PairingQrCard(
+    modifier: Modifier = Modifier,
+    available: Boolean,
+    content: String,
+    caption: String,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = modifier
+            .shadow(
+                elevation = 12.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.28f),
+                spotColor = Color.Black.copy(alpha = 0.28f),
+            )
+            .clip(cardShape)
+            .background(AirBoardColors.Surface)
+            .border(1.dp, AirBoardColors.Border, cardShape)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "扫码配对",
+            color = AirBoardColors.TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .size(112.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (available) Color.White else AirBoardColors.SurfaceRaised),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (available) {
+                PairingQrCodeImage(content = content, size = 112.dp)
+            } else {
+                Text(
+                    text = "开始共享后生成",
+                    color = AirBoardColors.TextMuted,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = caption,
+            color = AirBoardColors.TextMuted,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -393,6 +613,10 @@ private fun StatusCard(
     onStopSharing: () -> Unit,
     onAllowAnnotationChange: (Boolean) -> Unit,
     onDismissNotice: () -> Unit,
+    /** 宽屏双栏时二维码在右栏常驻，隐藏地址行的二维码芯片与弹窗；单列保持原样。 */
+    showQrChip: Boolean = true,
+    /** 宽屏双栏压缩卡片纵向留白（内边距 16dp、分隔行 8dp），适配 680dp / 最小 580dp 窗口高度。 */
+    wide: Boolean = false,
 ) {
     val isRunning = uiState.serverState is ServerState.Running
     val isStopping = uiState.serverState is ServerState.Stopping ||
@@ -442,7 +666,7 @@ private fun StatusCard(
             .clip(cardShape)
             .background(AirBoardColors.Surface)
             .border(1.dp, AirBoardColors.Border, cardShape)
-            .padding(if (compact) 16.dp else 20.dp),
+            .padding(if (compact || wide) 16.dp else 20.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -465,18 +689,19 @@ private fun StatusCard(
         }
 
         // 分区标题与内容间距 12（规范 1.3）
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 12.dp))
 
         AddressRow(
             label = "局域网地址",
             value = addressValue,
             isUrl = addressCopyable,
             highlighted = isRunning && shareHost != null,
+            wide = wide,
             trailing = if (addressCopyable) {
                 {
                     // 两个同尺寸芯片并列，行高由 48dp 触摸目标决定：二维码按钮出现/消失不改卡片高度
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (qrAvailable) {
+                        if (showQrChip && qrAvailable) {
                             CopyChip(
                                 label = "二维码",
                                 active = qrDialogVisible,
@@ -496,14 +721,14 @@ private fun StatusCard(
                 null
             },
         )
-        RowDivider()
+        RowDivider(wide = wide)
         InfoRow(
             label = "端口",
             value = sharePort.toString(),
             valueColor = if (isRunning) AirBoardColors.TextPrimary else AirBoardColors.TextMuted,
             monospace = true,
         )
-        RowDivider()
+        RowDivider(wide = wide)
         InfoRow(
             label = "配对码",
             value = pairingCode ?: "------",
@@ -522,7 +747,7 @@ private fun StatusCard(
                 null
             },
         )
-        RowDivider()
+        RowDivider(wide = wide)
         InfoRow(
             label = "在线客户端",
             value = "${if (isRunning) uiState.status.clients else 0} 台",
@@ -530,7 +755,7 @@ private fun StatusCard(
             // 数字等宽，避免变化时推动布局（规范 1.2）
             monospace = true,
         )
-        RowDivider()
+        RowDivider(wide = wide)
         InfoRow(
             label = "浏览器标注",
             value = when {
@@ -566,7 +791,7 @@ private fun StatusCard(
             },
         )
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(if (wide) 12.dp else 20.dp))
 
         when {
             isRunning -> SecondaryButton(
@@ -594,7 +819,7 @@ private fun StatusCard(
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 12.dp))
 
         val failure = uiState.serverState as? ServerState.Error
         if (failure != null) {
@@ -684,7 +909,7 @@ private fun StatusCard(
         }
 
         // 二维码弹窗：浮层不参与卡片布局，切换时卡片高度与开始共享按钮位置完全不变
-        if (qrDialogVisible && qrAvailable) {
+        if (showQrChip && qrDialogVisible && qrAvailable) {
             AlertDialog(
                 onDismissRequest = { qrDialogVisible = false },
                 title = {
@@ -972,6 +1197,8 @@ private fun AddressRow(
     isUrl: Boolean,
     highlighted: Boolean,
     trailing: (@Composable () -> Unit)? = null,
+    /** 宽屏双栏收紧标签与地址间距（6dp → 4dp，1.3 既有令牌），单列保持原值。 */
+    wide: Boolean = false,
 ) {
     // 标签 + 复制按钮同行，URL 独占一行：两端一致，宽屏放大、窄屏缩小且始终不换行
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -992,7 +1219,7 @@ private fun AddressRow(
                 trailing()
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(if (wide) 4.dp else 6.dp))
         AddressPill(
             value = value,
             isUrl = isUrl,
@@ -1093,11 +1320,12 @@ private fun InfoRow(
 }
 
 @Composable
-private fun RowDivider() {
+private fun RowDivider(wide: Boolean = false) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp)
+            // 宽屏双栏收紧行间距（12dp → 8dp，1.3 既有令牌），单列保持原值
+            .padding(vertical = if (wide) 8.dp else 12.dp)
             .height(1.dp)
             .background(AirBoardColors.Border),
     )
@@ -1229,6 +1457,8 @@ private fun AnnotationPreviewCard(
     strokes: StrokeSnapshot,
     frameWidth: Int,
     frameHeight: Int,
+    modifier: Modifier = Modifier,
+    wide: Boolean = false,
 ) {
     val compact = LocalCompactHome.current
     val cardShape = RoundedCornerShape(20.dp)
@@ -1236,7 +1466,7 @@ private fun AnnotationPreviewCard(
     val aspectRatio = previewAspectRatio(frameWidth, frameHeight)
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             // 卡片阴影 0 8px 24px rgba(0,0,0,0.28)（规范 1.4）
             .shadow(
@@ -1248,7 +1478,7 @@ private fun AnnotationPreviewCard(
             .clip(cardShape)
             .background(AirBoardColors.Surface)
             .border(1.dp, AirBoardColors.Border, cardShape)
-            .padding(if (compact) 16.dp else 20.dp),
+            .padding(if (compact || wide) 16.dp else 20.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1268,48 +1498,56 @@ private fun AnnotationPreviewCard(
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 12.dp))
 
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspectRatio)
-                .clip(boardShape)
-                // 画布底色使用既有令牌（不新增设计令牌）
-                .background(AirBoardColors.Background)
-                .border(1.dp, AirBoardColors.Border, boardShape),
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            if (strokes.strokes.isEmpty()) {
-                Text(
-                    text = "浏览器端绘制的标注将实时显示在这里",
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 16.dp),
-                    color = AirBoardColors.TextMuted,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    // 离屏合成层：让 eraser 的 BlendMode.Clear 只擦除标注层，不擦穿卡片背景
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+            Box(
+                modifier = (if (wide) Modifier.heightIn(max = 112.dp) else Modifier.fillMaxWidth())
+                    .aspectRatio(aspectRatio)
+                    .clip(boardShape)
+                    // 画布底色使用既有令牌（不新增设计令牌）
+                    .background(AirBoardColors.Background)
+                    .border(1.dp, AirBoardColors.Border, boardShape),
             ) {
-                val boardWidth = size.width
-                val boardHeight = size.height
-                if (boardWidth <= 0f || boardHeight <= 0f) return@Canvas
-                val scale = max(boardWidth, boardHeight) / AppConfig.WIDTH_REFERENCE_LONG_EDGE.toFloat()
-                for (stroke in strokes.strokes) {
-                    drawBoardStroke(stroke, boardWidth, boardHeight, scale)
+                if (strokes.strokes.isEmpty()) {
+                    Text(
+                        text = if (wide) "暂无标注" else "浏览器端绘制的标注将实时显示在这里",
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 16.dp),
+                        color = AirBoardColors.TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                        // 离屏合成层：让 eraser 的 BlendMode.Clear 只擦除标注层，不擦穿卡片背景
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                ) {
+                    val boardWidth = size.width
+                    val boardHeight = size.height
+                    if (boardWidth <= 0f || boardHeight <= 0f) return@Canvas
+                    val scale = max(boardWidth, boardHeight) / AppConfig.WIDTH_REFERENCE_LONG_EDGE.toFloat()
+                    for (stroke in strokes.strokes) {
+                        drawBoardStroke(stroke, boardWidth, boardHeight, scale)
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (wide) 8.dp else 10.dp))
 
         Text(
-            text = "与浏览器端使用同一套归一化坐标与线宽缩放规则（pen / rect / arrow / eraser）。",
+            text = if (wide) {
+                "归一化坐标 · 实时预览"
+            } else {
+                "与浏览器端使用同一套归一化坐标与线宽缩放规则（pen / rect / arrow / eraser）。"
+            },
             color = AirBoardColors.TextMuted,
             fontSize = 12.sp,
             lineHeight = 16.sp,
