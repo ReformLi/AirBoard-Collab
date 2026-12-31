@@ -143,17 +143,18 @@ X-Frame-Height: 540
 
 1. 客户端对 `ws://<host>:<port>/ws` 发起标准 WebSocket Upgrade；不使用子协议，不通过 URL 查询参数传配对码。
 2. 连接建立后，客户端必须在 **5000 ms** 内发送第一条应用消息 `hello`。超时按 `HELLO_TIMEOUT` 处理。
-3. 服务端按以下顺序校验：
+3. 连接建立后服务端以 WebSocket ping 探活（**20 s 周期，60 s 超时**）：客户端无需额外实现（浏览器 / WS 库自动回 pong）；超时未收到 pong 时服务端主动关闭连接并清理会话（用于回收 Wi-Fi 掉线、进程冻结等静默断连的客户端）。该机制属于传输层探活，不改变 `protocolVersion` 与任何应用消息类型。
+4. 服务端按以下顺序校验：
    - JSON 可解析、`type = "hello"`、`protocolVersion = 1`；
    - `code` 为 6 位纯数字字符串，与服务端当前配对码一致（常量时间比较）；
    - 同一来源 IP 在 60 秒内失败次数超过 10 次时返回 `RATE_LIMITED`；
    - `clientId` 可选：缺省、格式不合法时由服务端生成；合法格式为 `^[A-Za-z0-9_-]{8,64}$`；
    - `name` 可选：服务端裁剪到最多 32 个字符，缺省为 `"浏览器"`。
-4. 认证成功：
+5. 认证成功：
    - 服务端登记客户端（以 `clientId` 唯一标识）；若同一 `clientId` 已有连接，旧连接收到 `error{code:"SUPERSEDED"}` 后以 `4003` 关闭，新连接接管该 `clientId`；
    - 服务端**不单独发送 hello_ack**，而是直接发送一条 `state_snapshot`，其中包含分配给该客户端的 `clientId`、`sessionId`、`revision`、`allowAnnotation`、`hostName`、在线 `clients` 与当前 `strokes`；
    - 客户端把 `state_snapshot` 视为认证成功回执，并**整体替换**本地画布状态。
-5. 认证失败或握手阶段异常：服务端先发送 `error`，随后按第 5.3 节关闭码关闭连接。客户端收到 `INVALID_CODE` / `RATE_LIMITED` / `UNSUPPORTED_VERSION` 后不得自动重试，应回到配对遮罩等待用户操作。
+6. 认证失败或握手阶段异常：服务端先发送 `error`，随后按第 5.3 节关闭码关闭连接。客户端收到 `INVALID_CODE` / `RATE_LIMITED` / `UNSUPPORTED_VERSION` 后不得自动重试，应回到配对遮罩等待用户操作。
 
 `hello` 示例（首次连接，客户端不传 `clientId`）：
 

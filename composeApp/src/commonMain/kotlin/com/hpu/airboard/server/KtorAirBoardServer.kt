@@ -380,7 +380,14 @@ class KtorAirBoardServer(
     // ------------------------------------------------------------------------
 
     private fun Application.airBoardModule() {
-        install(WebSockets)
+        // 服务端 WS 心跳探活（Ktor 3.0.3 WebSocketOptions：pingPeriodMillis / timeoutMillis，单位 ms）：
+        // 客户端静默断开（Wi-Fi 掉线/进程冻结/无 FIN/RST）时 ws.incoming 不会关闭，会话协程永久挂起、
+        // clients 表与 clientCount 残留；20s 周期 ping + 60s 超时后服务端主动关闭连接 → finally 清理
+        // → clientCount 回落，恢复“无客户端暂停采集”。
+        install(WebSockets) {
+            pingPeriodMillis = 20_000L
+            timeoutMillis = 60_000L
+        }
         routing {
             get("/") { handleIndexPage(call) }
             get("/index.html") { handleIndexPage(call) }

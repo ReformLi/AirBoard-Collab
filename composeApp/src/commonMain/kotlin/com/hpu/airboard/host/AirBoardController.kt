@@ -88,7 +88,11 @@ class AirBoardController(
      */
     private val localOverlayCommands = Channel<LocalOverlayCommand>(Channel.UNLIMITED)
     private var localOverlayStrokeSeq: Long = 0L
+    // 跨线程读写：提交线程（Android 主线程 / PC AWT 线程）写入，Default 协程（服务非 Running 时置空）读取/清空
+    @Volatile
     private var activeLocalStrokeId: String? = null
+
+    @Volatile
     private var activeLocalClientId: String? = null
 
     init {
